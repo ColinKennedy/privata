@@ -31,7 +31,7 @@ Add Privata to another repository's `.pre-commit-config.yaml`:
 ```yaml
 repos:
   - repo: https://github.com/basnijholt/privata
-    rev: v0.8.0
+    rev: v0.11.1
     hooks:
       - id: privata
 ```
@@ -44,7 +44,7 @@ For a less strict setup, use the manual hook:
 ```yaml
 repos:
   - repo: https://github.com/basnijholt/privata
-    rev: v0.8.0
+    rev: v0.11.1
     hooks:
       - id: privata-manual
 ```

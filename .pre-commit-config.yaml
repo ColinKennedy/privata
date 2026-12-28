@@ -22,7 +22,7 @@ repos:
         name: privata (module privacy)
         # --methods is opt-in for users; Privata runs it on itself so the
         # check's false positives surface here first.
-        entry: uv run privata . --methods
+        entry: uv run privata python --methods
         language: system
         pass_filenames: false
         types_or: [python, pyi]
@@ -36,7 +36,7 @@ repos:
 
       - id: mypy
         name: mypy (type checker)
-        entry: uv run mypy src tests
+        entry: uv run mypy python tests
         language: system
         types: [python]
         pass_filenames: false

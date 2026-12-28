@@ -4,7 +4,6 @@ on:
   push:
     branches: [main]
   pull_request:
-    branches: [main]
 
 jobs:
   rust-test:
@@ -22,7 +21,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
 
       - name: Run cargo tests
-        run: cargo test --workspace
+        run: cargo test --workspace --all-features --locked
 
   python-test:
     runs-on: ${{ matrix.os }}
@@ -87,4 +86,4 @@ jobs:
         run: cargo fmt --all -- --check
 
       - name: cargo clippy
-        run: cargo clippy --workspace --all-targets -- -D warnings
+        run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
