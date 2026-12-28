@@ -65,6 +65,23 @@ Run Privata from a project root:
 privata .
 ```
 
+Pass `--require-all` to require a single unconditional literal list or tuple of
+strings in `__all__`. Empty modules, docstrings, future imports and
+`__main__.py` do not by themselves require a declaration.
+
+Pass `--no-reexports` to report explicit re-exports and reads through an
+intermediate module. To permit selected re-exports, add this to `pyproject.toml`.
+Use `"*"` to permit every name from one module. Consumers still need to import
+directly from the defining module.
+
+```toml
+[tool.privata.allow-reexports]
+"example.api" = ["Service"]
+```
+
+Privata checks literal Tach interface targets and keeps types reachable through
+public signatures public. Invalid Privata configuration exits with status 2.
+
 Privata uses `tach.toml` `source_roots` when present.
 Otherwise it prefers `src/` when that directory exists, and falls back to scanning the project root while ignoring tests, virtualenvs, build output, docs output, and hidden tooling directories.
 

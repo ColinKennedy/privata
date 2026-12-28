@@ -72,8 +72,11 @@ pub fn collect_method_candidates(
     public_interface: Option<&HashSet<(String, String)>>,
     test_references: Option<&HashMap<String, HashSet<String>>>,
 ) -> Vec<Method> {
-    let empty_interface = HashSet::new();
-    let interface = public_interface.unwrap_or(&empty_interface);
+    let mut interface = public_interface.cloned().unwrap_or_default();
+    for m in modules.values() {
+        interface.extend(m.exports.iter().map(|s| (m.name.clone(), s.clone())));
+    }
+    interface.extend(crate::signatures::reachable(modules, &interface, false));
     let empty_refs = HashMap::new();
     let extra_references = test_references.unwrap_or(&empty_refs);
     let references = references_by_module(modules);
@@ -101,7 +104,7 @@ pub fn collect_method_candidates(
                     node,
                     class_node,
                     module,
-                    interface,
+                    &interface,
                     &decorator_aliases,
                     &base_names,
                 ) {

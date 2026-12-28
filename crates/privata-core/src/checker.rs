@@ -5,10 +5,8 @@ use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
 use crate::entrypoints::{collect_external_entrypoints, load_tach_interface_exports};
-use crate::exports::collect_export_issues;
-use crate::imports::{
-    collect_private_module_imports, collect_private_symbol_imports, find_cross_imports,
-};
+use crate::exports::export_issues;
+use crate::imports::{collect_private_module_imports, find_cross_imports, private_accesses};
 use crate::methods::{collect_method_candidates, collect_reexports, referenced_names_by_module};
 use crate::models::{
     ExportIssue, Method, Module, ModuleCollision, PrivateModuleImport, PrivateSymbolImport, Symbol,
@@ -23,14 +21,17 @@ const METHOD_LIST_WIDTH: usize = 100 - 6;
 
 /// All findings produced by one scan of a project.
 #[derive(Default)]
-struct PrivacyFindings {
-    unparsable_modules: Vec<UnparsableModule>,
-    candidates: Vec<Symbol>,
-    method_candidates: Vec<Method>,
-    private_module_imports: Vec<PrivateModuleImport>,
-    private_symbol_imports: Vec<PrivateSymbolImport>,
-    export_issues: Vec<ExportIssue>,
-    module_collisions: Vec<ModuleCollision>,
+pub struct PrivacyFindings {
+    pub tach: Vec<crate::interfaces::Issue>,
+    pub reexports: Vec<crate::interfaces::Issue>,
+    pub indirect: Vec<crate::interfaces::Indirect>,
+    pub unparsable_modules: Vec<UnparsableModule>,
+    pub candidates: Vec<Symbol>,
+    pub method_candidates: Vec<Method>,
+    pub private_module_imports: Vec<PrivateModuleImport>,
+    pub private_symbol_imports: Vec<PrivateSymbolImport>,
+    pub export_issues: Vec<ExportIssue>,
+    pub module_collisions: Vec<ModuleCollision>,
 }
 
 /// Return helper-module symbols in test source roots that co-located test
@@ -190,16 +191,45 @@ fn scope_findings_to_project(
 /// the most expensive part of a run, and every caller knows whether it
 /// wants the answer.
 fn collect_privacy_findings(project_root: &Path, include_methods: bool) -> PrivacyFindings {
+    scan(project_root, include_methods, false, false).expect("invalid configuration")
+}
+pub fn scan(
+    project_root: &Path,
+    include_methods: bool,
+    strict: bool,
+    no_reexports: bool,
+) -> Result<PrivacyFindings, String> {
+    // The parser and visitors recurse through long operator chains. Windows
+    // Python threads have a small stack, so run the entire scan on workers.
+    static WORKERS: std::sync::OnceLock<rayon::ThreadPool> = std::sync::OnceLock::new();
+    let workers = WORKERS.get_or_init(|| {
+        rayon::ThreadPoolBuilder::new()
+            .stack_size(16 * 1024 * 1024)
+            .build()
+            .expect("create privacy checker worker threads")
+    });
+    workers.install(|| scan_project(project_root, include_methods, strict, no_reexports))
+}
+
+fn scan_project(
+    project_root: &Path,
+    include_methods: bool,
+    strict: bool,
+    no_reexports: bool,
+) -> Result<PrivacyFindings, String> {
     let project_root =
         dunce::canonicalize(project_root).unwrap_or_else(|_| project_root.to_path_buf());
+    let config = crate::config::Config::load(&project_root)?;
     let report_roots = source_roots(&project_root);
     let roots = all_search_roots(&project_root);
-    let (modules, unparsable_modules, module_collisions) =
-        collect_modules_collisions_and_errors(&roots);
+    let (mut modules, unparsable_modules, module_collisions) =
+        collect_modules_collisions_and_errors(strict, &roots);
     let (local_test_roots, external_test_roots) = split_test_source_roots(&report_roots, &roots);
     let production_roots: Vec<PathBuf> = roots
         .iter()
-        .filter(|r| !is_test_source_root(r))
+        .filter(|r| {
+            !is_test_source_root(r) && !report_roots.iter().any(|owned| r.starts_with(owned))
+        })
         .cloned()
         .collect();
     let local_test_consumers = collect_test_consumers(&local_test_roots, &[]);
@@ -219,6 +249,29 @@ fn collect_privacy_findings(project_root: &Path, include_methods: bool) -> Priva
     let public_interface_exports = load_tach_interface_exports(&project_root);
     let package_reexports = collect_reexports(&modules);
 
+    let interfaces = crate::interfaces::Interfaces::new(&modules);
+    let tach = interfaces.tach(&project_root, &unparsable_modules);
+    let (reexports, indirect) = if no_reexports {
+        (
+            interfaces.reexports(
+                &project_root,
+                &modules,
+                &unparsable_modules,
+                &config,
+                strict,
+            ),
+            interfaces.indirect(&modules),
+        )
+    } else {
+        Default::default()
+    };
+    cross_imports.extend(
+        external_entrypoints
+            .iter()
+            .chain(&public_interface_exports)
+            .cloned(),
+    );
+    let reachable = crate::signatures::reachable(&modules, &cross_imports, true);
     let mut candidates: Vec<Symbol> = modules
         .values()
         .chain(local_test_consumers.values())
@@ -226,8 +279,8 @@ fn collect_privacy_findings(project_root: &Path, include_methods: bool) -> Priva
         .filter(|sym| {
             let key = (sym.module.clone(), sym.name.clone());
             !cross_imports.contains(&key)
-                && !external_entrypoints.contains(&key)
-                && !public_interface_exports.contains(&key)
+                && !reachable.contains(&key)
+                && !config.generated.contains(&sym.path)
                 && !package_reexports.contains(&key)
         })
         .cloned()
@@ -241,6 +294,13 @@ fn collect_privacy_findings(project_root: &Path, include_methods: bool) -> Priva
         public_interface.extend(public_interface_exports.iter().cloned());
         public_interface.extend(package_reexports.iter().cloned());
 
+        for (name, m) in &mut modules {
+            if strict && !m.path.ends_with("__init__.py") {
+                m.exports.clear()
+            } else {
+                public_interface.extend(m.exports.iter().map(|s| (name.clone(), s.clone())));
+            }
+        }
         let test_refs = merge_method_references(&[
             test_helper_method_references(&local_test_roots, &modules, &local_test_consumers),
             standalone_test_method_references(&modules, &external_test_consumers),
@@ -249,6 +309,7 @@ fn collect_privacy_findings(project_root: &Path, include_methods: bool) -> Priva
 
         let mut methods =
             collect_method_candidates(&modules, Some(&public_interface), Some(&test_refs));
+        methods.retain(|method| !config.generated.contains(&method.path));
         methods.retain(|method| {
             !method.name.starts_with("test")
                 || !local_test_roots
@@ -261,15 +322,21 @@ fn collect_privacy_findings(project_root: &Path, include_methods: bool) -> Priva
     };
 
     let findings = PrivacyFindings {
+        tach,
+        reexports,
+        indirect,
         unparsable_modules,
         candidates,
         method_candidates,
         private_module_imports: collect_private_module_imports(&modules),
-        private_symbol_imports: collect_private_symbol_imports(&modules),
-        export_issues: collect_export_issues(&modules),
+        private_symbol_imports: private_accesses(&modules, &interfaces),
+        export_issues: export_issues(&modules, strict)
+            .into_iter()
+            .filter(|i| !config.generated.contains(&i.path))
+            .collect(),
         module_collisions,
     };
-    scope_findings_to_project(findings, &report_roots)
+    Ok(scope_findings_to_project(findings, &report_roots))
 }
 
 /// Find production source files that could not be parsed.
@@ -320,48 +387,108 @@ pub fn check_project(project_root: &Path, include_methods: bool) -> (String, i32
     let project_root =
         dunce::canonicalize(project_root).unwrap_or_else(|_| project_root.to_path_buf());
     let findings = collect_privacy_findings(&project_root, include_methods);
-
+    render(&project_root, findings)
+}
+pub fn render(project_root: &Path, findings: PrivacyFindings) -> (String, i32) {
     let mut sections: Vec<String> = Vec::new();
     if !findings.unparsable_modules.is_empty() {
         sections.push(print_unparsable_modules(
             &findings.unparsable_modules,
-            &project_root,
+            project_root,
         ));
     }
     if !findings.module_collisions.is_empty() {
         sections.push(print_module_collisions(
             &findings.module_collisions,
-            &project_root,
+            project_root,
         ));
     }
     if !findings.candidates.is_empty() {
-        sections.push(print_private_candidates(
-            &findings.candidates,
-            &project_root,
-        ));
+        sections.push(print_private_candidates(&findings.candidates, project_root));
     }
     if !findings.method_candidates.is_empty() {
         sections.push(print_method_candidates(
             &findings.method_candidates,
-            &project_root,
+            project_root,
         ));
     }
     if !findings.private_module_imports.is_empty() {
         sections.push(print_private_module_imports(
             &findings.private_module_imports,
-            &project_root,
+            project_root,
         ));
     }
     if !findings.private_symbol_imports.is_empty() {
         sections.push(print_private_symbol_imports(
             &findings.private_symbol_imports,
-            &project_root,
+            project_root,
         ));
     }
     if !findings.export_issues.is_empty() {
-        sections.push(print_export_issues(&findings.export_issues, &project_root));
+        sections.push(print_export_issues(&findings.export_issues, project_root));
     }
 
+    for (issues, label, plural) in [
+        (&findings.reexports, "re-export issue", None),
+        (
+            &findings.tach,
+            "stale Tach interface entry",
+            Some("stale Tach interface entries"),
+        ),
+    ] {
+        if issues.is_empty() {
+            continue;
+        }
+        let mut text = format!("Found {}:\n\n", count(issues.len(), label, plural));
+        for i in issues {
+            let path = display_path(&i.path, project_root);
+            let loc = if i.lineno == 0 {
+                path
+            } else {
+                format!("{path}:{}", i.lineno)
+            };
+            let symbol = format!("`{}.{}`", i.module, i.name);
+            let message = match i.kind {
+                "missing_module" => format!("interface references missing module `{}`", i.module),
+                "missing_symbol" => format!("interface references missing symbol {symbol}"),
+                "all_reexport" => format!("__all__ re-exports {symbol}"),
+                "self_reexport" => format!("explicitly re-exports {symbol} with 'as'"),
+                "stale_allowlist" => format!("allow-reexports entry {symbol} is not re-exported"),
+                "stale_allowlist_module" => format!(
+                    "allow-reexports entry for `{}` allows no active re-exports",
+                    i.module
+                ),
+                _ => format!(
+                    "allow-reexports entry references unknown module `{}`",
+                    i.module
+                ),
+            };
+            writeln!(text, "  {loc}: {message}").unwrap();
+        }
+        sections.push(text);
+    }
+    if !findings.indirect.is_empty() {
+        let mut text = format!(
+            "Found {}:\n\n",
+            count(findings.indirect.len(), "indirect symbol import", None)
+        );
+        for i in findings.indirect {
+            let hint = i
+                .defined_in
+                .map(|d| format!("; import from `{d}` instead"))
+                .unwrap_or_default();
+            writeln!(
+                text,
+                "  {}:{}: accesses `{}.{}` indirectly{hint}",
+                display_path(&i.imported_by_path, project_root),
+                i.lineno,
+                i.module,
+                i.name
+            )
+            .unwrap();
+        }
+        sections.push(text);
+    }
     if sections.is_empty() {
         return ("No module privacy issues found.\n".to_string(), 0);
     }
@@ -530,6 +657,8 @@ fn print_export_issues(export_issues: &[ExportIssue], project_root: &Path) -> St
     for issue in export_issues {
         let rel = display_path(&issue.path, project_root);
         match issue.kind {
+            crate::models::ExportIssueKind::MissingAll => writeln!(out,"  {rel}:{}: module is missing a literal __all__ declaration",issue.lineno).unwrap(),
+            crate::models::ExportIssueKind::NonLiteralAll => writeln!(out,"  {rel}:{}: __all__ must be assigned once, unconditionally, as a literal list or tuple of strings",issue.lineno).unwrap(),
             crate::models::ExportIssueKind::Unknown => {
                 writeln!(
                     out,
@@ -618,6 +747,57 @@ mod tests {
         let path = root.join(rel);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(&path, contents).unwrap();
+    }
+
+    #[test]
+    fn project_root_tests_do_not_publish_production_helpers() {
+        let tmp = TempDir::new().unwrap();
+        write(tmp.path(), "api.py", "def helper(): pass\n");
+        write(tmp.path(), "test_api.py", "from api import helper\n");
+        let findings = scan(tmp.path(), false, false, false).unwrap();
+        assert_eq!(findings.candidates[0].name, "helper");
+    }
+
+    #[test]
+    fn indirect_reads_respect_shadowing_and_allowlisted_exports() {
+        let tmp = TempDir::new().unwrap();
+        write(
+            tmp.path(),
+            "src/impl.py",
+            "class Result: pass\ndef run() -> Result: pass\n",
+        );
+        write(tmp.path(), "src/api.py", "from impl import run as run\n");
+        write(
+            tmp.path(),
+            "src/client.py",
+            "import api\napi.run()\ndef f(api): api.run()\n",
+        );
+        let findings = scan(tmp.path(), false, true, true).unwrap();
+        assert_eq!(findings.indirect.len(), 1);
+        assert_eq!(findings.reexports.len(), 1);
+        assert_eq!(findings.export_issues.len(), 3);
+        assert!(!findings.candidates.iter().any(|s| s.name == "Result"));
+        write(
+            tmp.path(),
+            "pyproject.toml",
+            "[tool.privata.allow-reexports]\napi = ['run']\n",
+        );
+        let findings = scan(tmp.path(), false, false, true).unwrap();
+        assert!(findings.reexports.is_empty());
+        assert_eq!(findings.indirect.len(), 1);
+    }
+
+    #[test]
+    fn deep_expression_fits_the_scan_worker_stack() {
+        let tmp = TempDir::new().unwrap();
+        write(
+            tmp.path(),
+            "src/chain.py",
+            &format!("x = {}0\n", "1 + ".repeat(1200)),
+        );
+        let findings = scan(tmp.path(), true, true, true).unwrap();
+        assert!(findings.unparsable_modules.is_empty());
+        assert_eq!(findings.candidates[0].name, "x");
     }
 
     #[test]

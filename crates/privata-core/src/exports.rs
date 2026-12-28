@@ -5,13 +5,16 @@ use std::collections::{HashMap, HashSet};
 use rayon::prelude::*;
 use ruff_python_ast::{Expr, ModModule, Stmt};
 
-use crate::ast_utils::{lineno_at, names_from_target, string_literal_set, NAMESPACE_SEPARATOR};
+use crate::ast_utils::{lineno_at, names_from_target, NAMESPACE_SEPARATOR};
 use crate::models::{ExportIssue, ExportIssueKind, Module};
 
-const IGNORED_PUBLIC_BINDINGS: &[&str] = &["logger"];
+const IGNORED_PUBLIC_BINDINGS: &[&str] = &["logger", "__getattr__", "__dir__"];
 
 /// Return mismatches between literal `__all__` and public bindings.
 pub fn collect_export_issues(modules: &HashMap<String, Module>) -> Vec<ExportIssue> {
+    export_issues(modules, false)
+}
+pub fn export_issues(modules: &HashMap<String, Module>, strict: bool) -> Vec<ExportIssue> {
     let mut issues: Vec<ExportIssue> = modules
         .par_iter()
         .flat_map_iter(|(_, module)| {
@@ -23,12 +26,37 @@ pub fn collect_export_issues(modules: &HashMap<String, Module>) -> Vec<ExportIss
                 return module_issues;
             };
 
-            let (Some(all_names), all_offset) = literal_all(tree) else {
+            let decl = crate::declaration::declaration(tree, strict);
+            let lineno = lineno_at(index, decl.offset.unwrap_or_default());
+            let Some(all_names) = decl.names else {
+                let required = !module.path.ends_with("__main__.py")
+                    && tree.body.iter().enumerate().any(|(i, stmt)| match stmt {
+                        Stmt::Expr(e) if i == 0 => !matches!(&*e.value, Expr::StringLiteral(_)),
+                        Stmt::ImportFrom(f) if f.level == 0 => {
+                            f.module.as_ref().is_none_or(|m| m.id != "__future__")
+                        }
+                        _ => true,
+                    });
+                if strict && (decl.offset.is_some() || required) {
+                    module_issues.push(ExportIssue {
+                        module: module.name.clone(),
+                        path: module.path.clone(),
+                        name: "__all__".into(),
+                        lineno,
+                        kind: if decl.offset.is_some() {
+                            ExportIssueKind::NonLiteralAll
+                        } else {
+                            ExportIssueKind::MissingAll
+                        },
+                    });
+                }
                 return module_issues;
             };
-            let lineno = lineno_at(index, all_offset);
-
-            let all_bindings = collect_all_bindings(tree);
+            let all_bindings = if has_getattr(&tree.body) {
+                all_names.clone()
+            } else {
+                collect_all_bindings(tree)
+            };
             let public_bindings = collect_public_bindings(tree);
 
             let mut unknown: Vec<&String> = all_names.difference(&all_bindings).collect();
@@ -85,21 +113,35 @@ pub fn collect_export_issues(modules: &HashMap<String, Module>) -> Vec<ExportIss
     issues
 }
 
-fn literal_all(tree: &ModModule) -> (Option<HashSet<String>>, ruff_text_size::TextSize) {
-    for node in &tree.body {
-        if let Stmt::Assign(assign) = node {
-            for target in &assign.targets {
-                if let Expr::Name(name) = target {
-                    if name.id.as_str() == "__all__" {
-                        return (string_literal_set(&assign.value), assign.range.start());
-                    }
-                }
-            }
+pub(crate) fn type_guard(e: &Expr) -> Option<bool> {
+    if let Expr::UnaryOp(u) = e {
+        if u.op == ruff_python_ast::UnaryOp::Not {
+            return type_guard(&u.operand).map(|v| !v);
         }
     }
-    (None, ruff_text_size::TextSize::default())
+    matches!(
+        crate::ast_utils::dotted_name(e).as_deref(),
+        Some("TYPE_CHECKING" | "typing.TYPE_CHECKING")
+    )
+    .then_some(true)
 }
-
+pub(crate) fn has_getattr(body: &[Stmt]) -> bool {
+    body.iter().any(|s| match s {
+        Stmt::If(i) => match type_guard(&i.test) {
+            Some(true) => i.elif_else_clauses.iter().any(|c| has_getattr(&c.body)),
+            Some(false) => has_getattr(&i.body),
+            None => false,
+        },
+        Stmt::AnnAssign(a) if a.value.is_none() => false,
+        Stmt::TypeAlias(_) => false,
+        _ => {
+            bound_names(s).iter().any(|n| n == "__getattr__")
+                || nested_public_binding_statements(s)
+                    .iter()
+                    .any(|b| has_getattr(b))
+        }
+    })
+}
 fn collect_all_bindings(tree: &ModModule) -> HashSet<String> {
     let mut bindings = HashSet::new();
     collect_bound_names(&tree.body, &mut bindings, false, true);
@@ -131,7 +173,7 @@ fn collect_bound_names(
     }
 }
 
-fn bound_names(node: &Stmt) -> Vec<String> {
+pub(crate) fn bound_names(node: &Stmt) -> Vec<String> {
     match node {
         Stmt::FunctionDef(f) => vec![f.name.id.to_string()],
         Stmt::ClassDef(c) => vec![c.name.id.to_string()],
@@ -141,7 +183,10 @@ fn bound_names(node: &Stmt) -> Vec<String> {
             .flat_map(names_from_target)
             .filter(|name| name != "__all__")
             .collect(),
-        Stmt::AnnAssign(a) => names_from_target(&a.target),
+        Stmt::AnnAssign(a) => names_from_target(&a.target)
+            .into_iter()
+            .filter(|n| n != "__all__")
+            .collect(),
         Stmt::TypeAlias(t) => names_from_target(&t.name),
         Stmt::Import(import) => import
             .names

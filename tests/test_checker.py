@@ -2,7 +2,7 @@
 
 The privacy-checking logic itself lives in the ``privata-core`` Rust crate
 and is covered there by its own unit tests (``cargo test``). These tests
-exercise only what crosses the Python/Rust boundary: the seven public
+exercise only what crosses the Python/Rust boundary: the public
 ``find_*`` functions, the finding dataclasses they return, the CLI, and
 ``__version__``. They are deliberately black-box — a regression in
 `collect_modules`-style internals would be caught by the Rust suite, not
@@ -54,6 +54,19 @@ def test_version_is_a_nonempty_string() -> None:
 
 def test_public_api_exposes_exactly_the_documented_names() -> None:
     assert set(privata.__all__) == {
+        "Module",
+        "collect_method_candidates",
+        "collect_module_collisions",
+        "collect_modules",
+        "collect_private_module_imports",
+        "collect_private_symbol_imports",
+        "find_cross_imports",
+        "ReexportIssue",
+        "TachInterfaceIssue",
+        "IndirectSymbolImport",
+        "find_reexport_issues",
+        "find_indirect_symbol_imports",
+        "find_tach_interface_issues",
         "ExportIssue",
         "Method",
         "ModuleCollision",
@@ -313,3 +326,17 @@ def test_cli_defaults_project_root_to_current_directory(
 
     assert cli_main([]) == 1
     assert "function `helper`" in capsys.readouterr().out
+
+
+def test_cli_strict_exports_and_configuration_errors(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _write(tmp_path / "src" / "api.py", "from impl import run as run\n")
+    _write(tmp_path / "src" / "impl.py", "def run(): pass\n")
+    assert cli_main([str(tmp_path), "--require-all", "--no-reexports"]) == 1
+    report = capsys.readouterr().out
+    assert "missing a literal __all__" in report
+    assert "re-export" in report
+    _write(tmp_path / "pyproject.toml", "[tool.privata]\nunknown = true\n")
+    assert cli_main([str(tmp_path)]) == 2
+    assert "unknown keys" in capsys.readouterr().err

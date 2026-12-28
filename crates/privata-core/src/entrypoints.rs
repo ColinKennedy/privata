@@ -103,6 +103,21 @@ fn load_shell_uvicorn_entrypoints(project_root: &Path) -> HashSet<(String, Strin
 
 /// Return symbols exposed by Tach interfaces.
 pub fn load_tach_interface_exports(project_root: &Path) -> HashSet<(String, String)> {
+    literal_interfaces(project_root)
+        .into_iter()
+        .filter_map(|(module, name)| {
+            if name.is_empty() {
+                return None;
+            }
+            Some(if let Some((parent, symbol)) = name.rsplit_once('.') {
+                (format!("{module}.{parent}"), symbol.to_owned())
+            } else {
+                (module, name)
+            })
+        })
+        .collect()
+}
+pub(crate) fn literal_interfaces(project_root: &Path) -> HashSet<(String, String)> {
     let tach_path = project_root.join("tach.toml");
     let Ok(text) = std::fs::read_to_string(&tach_path) else {
         return HashSet::new();
@@ -129,8 +144,15 @@ pub fn load_tach_interface_exports(project_root: &Path) -> HashSet<(String, Stri
             let Some(module_name) = module_name.as_str() else {
                 continue;
             };
+            if !crate::config::identifier(module_name) {
+                continue;
+            }
+            pairs.insert((module_name.into(), String::new()));
             for symbol_name in exposed_names {
-                if let Some(symbol_name) = symbol_name.as_str() {
+                if let Some(symbol_name) = symbol_name
+                    .as_str()
+                    .filter(|s| crate::config::identifier(s))
+                {
                     pairs.insert((module_name.to_string(), symbol_name.to_string()));
                 }
             }

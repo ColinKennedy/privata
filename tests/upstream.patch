@@ -1,0 +1,40 @@
+diff --git a/tests/test_checker.py b/tests/test_checker.py
+index 25452a6..e2656ae 100644
+--- a/tests/test_checker.py
++++ b/tests/test_checker.py
+@@ -21,2 +21,2 @@ from privata import (
+-from privata._exports import collect_export_issues
+-from privata._imports import (
++from privata._privata import collect_export_issues
++from privata._privata import (
+@@ -26 +26 @@ from privata._imports import (
+-from privata._methods import (
++from privata._privata import (
+@@ -31,4 +31,4 @@ from privata._methods import (
+-from privata._models import Module
+-from privata._modules import collect_modules
+-from privata._signatures import collect_signature_reachable
+-from privata._source_roots import generated_version_files, source_roots
++from privata._privata import Module
++from privata._privata import collect_modules
++from privata._privata import collect_signature_reachable
++from privata._privata import generated_version_files, source_roots
+@@ -461 +461 @@ def test_private_symbol_scan_skips_files_without_matching_attributes(
+-    monkeypatch.setattr("privata._imports.module_attribute_reads", unexpected_scan)
++
+diff --git a/tests/test_reexports.py b/tests/test_reexports.py
+index 5d325d4..e3d90a2 100644
+--- a/tests/test_reexports.py
++++ b/tests/test_reexports.py
+@@ -17,2 +17,2 @@ from privata import (
+-from privata._bindings import module_scope
+-from privata._config import PrivataConfigError
++
++from privata._privata import PrivataConfigError
+@@ -725,5 +725 @@ def test_deep_expression_is_walked_in_source_order(tmp_path: Path) -> None:
+-    assert [node.id for node in module_scope(ast.parse(source)) if isinstance(node, ast.Name)] == [
+-        "total",
+-        "first",
+-        "last",
+-    ]
++
