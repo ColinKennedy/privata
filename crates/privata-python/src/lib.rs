@@ -5,7 +5,7 @@ mod collectors;
 use pyo3::prelude::*;
 
 #[pyclass(get_all, frozen, eq)]
-#[derive(Clone, PartialEq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Symbol {
     name: String,
     kind: String,
@@ -19,14 +19,18 @@ impl Symbol {
     fn __repr__(&self) -> String {
         format!(
             "Symbol(name={:?}, kind={:?}, lineno={}, module={:?}, path={:?})",
-            self.name, self.kind, self.lineno, self.module, self.path
+            self.name,
+            self.kind,
+            self.lineno,
+            self.module,
+            self.path.to_string_lossy()
         )
     }
 }
 
 impl From<&privata_core::models::Symbol> for Symbol {
     fn from(s: &privata_core::models::Symbol) -> Self {
-        Symbol {
+        Self {
             name: s.name.clone(),
             kind: s.kind.to_string(),
             lineno: s.lineno,
@@ -37,7 +41,7 @@ impl From<&privata_core::models::Symbol> for Symbol {
 }
 
 #[pyclass(get_all, frozen, eq)]
-#[derive(Clone, PartialEq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Method {
     name: String,
     class_name: String,
@@ -58,7 +62,7 @@ class_lineno={}, class_public_methods={})",
             self.class_name,
             self.lineno,
             self.module,
-            self.path,
+            self.path.to_string_lossy(),
             self.class_lineno,
             self.class_public_methods
         )
@@ -67,7 +71,7 @@ class_lineno={}, class_public_methods={})",
 
 impl From<&privata_core::models::Method> for Method {
     fn from(m: &privata_core::models::Method) -> Self {
-        Method {
+        Self {
             name: m.name.clone(),
             class_name: m.class_name.clone(),
             lineno: m.lineno,
@@ -80,7 +84,7 @@ impl From<&privata_core::models::Method> for Method {
 }
 
 #[pyclass(get_all, frozen, eq)]
-#[derive(Clone, PartialEq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct ModuleCollision {
     module: String,
     paths: Vec<PathBuf>,
@@ -98,7 +102,7 @@ impl ModuleCollision {
 
 impl From<&privata_core::models::ModuleCollision> for ModuleCollision {
     fn from(m: &privata_core::models::ModuleCollision) -> Self {
-        ModuleCollision {
+        Self {
             module: m.module.clone(),
             paths: m.paths.clone(),
         }
@@ -106,7 +110,7 @@ impl From<&privata_core::models::ModuleCollision> for ModuleCollision {
 }
 
 #[pyclass(get_all, frozen, eq)]
-#[derive(Clone, PartialEq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct UnparsableModule {
     module: String,
     path: PathBuf,
@@ -119,14 +123,17 @@ impl UnparsableModule {
     fn __repr__(&self) -> String {
         format!(
             "UnparsableModule(module={:?}, path={:?}, lineno={}, message={:?})",
-            self.module, self.path, self.lineno, self.message
+            self.module,
+            self.path.to_string_lossy(),
+            self.lineno,
+            self.message
         )
     }
 }
 
 impl From<&privata_core::models::UnparsableModule> for UnparsableModule {
     fn from(m: &privata_core::models::UnparsableModule) -> Self {
-        UnparsableModule {
+        Self {
             module: m.module.clone(),
             path: m.path.clone(),
             lineno: m.lineno,
@@ -136,7 +143,7 @@ impl From<&privata_core::models::UnparsableModule> for UnparsableModule {
 }
 
 #[pyclass(get_all, frozen, eq)]
-#[derive(Clone, PartialEq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct PrivateModuleImport {
     module: String,
     path: PathBuf,
@@ -151,14 +158,18 @@ impl PrivateModuleImport {
         format!(
             "PrivateModuleImport(module={:?}, path={:?}, imported_by={:?}, \
 imported_by_path={:?}, lineno={})",
-            self.module, self.path, self.imported_by, self.imported_by_path, self.lineno
+            self.module,
+            self.path.to_string_lossy(),
+            self.imported_by,
+            self.imported_by_path.to_string_lossy(),
+            self.lineno
         )
     }
 }
 
 impl From<&privata_core::models::PrivateModuleImport> for PrivateModuleImport {
     fn from(m: &privata_core::models::PrivateModuleImport) -> Self {
-        PrivateModuleImport {
+        Self {
             module: m.module.clone(),
             path: m.path.clone(),
             imported_by: m.imported_by.clone(),
@@ -169,7 +180,7 @@ impl From<&privata_core::models::PrivateModuleImport> for PrivateModuleImport {
 }
 
 #[pyclass(get_all, frozen, eq)]
-#[derive(Clone, PartialEq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct PrivateSymbolImport {
     module: String,
     name: String,
@@ -185,14 +196,19 @@ impl PrivateSymbolImport {
         format!(
             "PrivateSymbolImport(module={:?}, name={:?}, path={:?}, imported_by={:?}, \
 imported_by_path={:?}, lineno={})",
-            self.module, self.name, self.path, self.imported_by, self.imported_by_path, self.lineno
+            self.module,
+            self.name,
+            self.path.to_string_lossy(),
+            self.imported_by,
+            self.imported_by_path.to_string_lossy(),
+            self.lineno
         )
     }
 }
 
 impl From<&privata_core::models::PrivateSymbolImport> for PrivateSymbolImport {
     fn from(m: &privata_core::models::PrivateSymbolImport) -> Self {
-        PrivateSymbolImport {
+        Self {
             module: m.module.clone(),
             name: m.name.clone(),
             path: m.path.clone(),
@@ -204,7 +220,7 @@ impl From<&privata_core::models::PrivateSymbolImport> for PrivateSymbolImport {
 }
 
 #[pyclass(get_all, frozen, eq)]
-#[derive(Clone, PartialEq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct ExportIssue {
     module: String,
     path: PathBuf,
@@ -218,14 +234,18 @@ impl ExportIssue {
     fn __repr__(&self) -> String {
         format!(
             "ExportIssue(module={:?}, path={:?}, name={:?}, kind={:?}, lineno={})",
-            self.module, self.path, self.name, self.kind, self.lineno
+            self.module,
+            self.path.to_string_lossy(),
+            self.name,
+            self.kind,
+            self.lineno
         )
     }
 }
 
 impl From<&privata_core::models::ExportIssue> for ExportIssue {
     fn from(e: &privata_core::models::ExportIssue) -> Self {
-        ExportIssue {
+        Self {
             module: e.module.clone(),
             path: e.path.clone(),
             name: e.name.clone(),
@@ -247,7 +267,7 @@ struct ReexportIssue {
 #[pymethods]
 impl ReexportIssue {
     #[new]
-    fn new(module: String, path: PathBuf, name: String, kind: String, lineno: u32) -> Self {
+    const fn new(module: String, path: PathBuf, name: String, kind: String, lineno: u32) -> Self {
         Self {
             module,
             path,
@@ -279,7 +299,7 @@ struct TachInterfaceIssue {
 #[pymethods]
 impl TachInterfaceIssue {
     #[new]
-    fn new(module: String, name: String, path: PathBuf, kind: String) -> Self {
+    const fn new(module: String, name: String, path: PathBuf, kind: String) -> Self {
         Self {
             module,
             name,
@@ -313,7 +333,7 @@ struct IndirectSymbolImport {
 impl IndirectSymbolImport {
     #[new]
     #[pyo3(signature=(module,name,path,imported_by,imported_by_path,lineno,defined_in=None))]
-    fn new(
+    const fn new(
         module: String,
         name: String,
         path: PathBuf,
@@ -370,102 +390,155 @@ fn scan(
 }
 #[pyfunction]
 #[pyo3(signature=(project_root,*,require_all=false))]
-fn find_private_candidates(project_root: PathBuf, require_all: bool) -> PyResult<Vec<Symbol>> {
-    Ok(scan(&project_root, false, require_all, false)?
-        .candidates
-        .iter()
-        .map(Into::into)
-        .collect())
+fn find_private_candidates(
+    project_root: &Bound<'_, PyAny>,
+    require_all: bool,
+) -> PyResult<Vec<Symbol>> {
+    Ok(scan(
+        &project_root.extract::<PathBuf>()?,
+        false,
+        require_all,
+        false,
+    )?
+    .candidates
+    .iter()
+    .map(Into::into)
+    .collect())
 }
 #[pyfunction]
 #[pyo3(signature=(project_root,*,require_all=false))]
-fn find_method_candidates(project_root: PathBuf, require_all: bool) -> PyResult<Vec<Method>> {
-    Ok(scan(&project_root, true, require_all, false)?
-        .method_candidates
-        .iter()
-        .map(Into::into)
-        .collect())
+fn find_method_candidates(
+    project_root: &Bound<'_, PyAny>,
+    require_all: bool,
+) -> PyResult<Vec<Method>> {
+    Ok(scan(
+        &project_root.extract::<PathBuf>()?,
+        true,
+        require_all,
+        false,
+    )?
+    .method_candidates
+    .iter()
+    .map(Into::into)
+    .collect())
 }
 #[pyfunction]
 #[pyo3(signature=(project_root,*,require_all=false))]
-fn find_export_issues(project_root: PathBuf, require_all: bool) -> PyResult<Vec<ExportIssue>> {
-    Ok(scan(&project_root, false, require_all, false)?
-        .export_issues
-        .iter()
-        .map(Into::into)
-        .collect())
+fn find_export_issues(
+    project_root: &Bound<'_, PyAny>,
+    require_all: bool,
+) -> PyResult<Vec<ExportIssue>> {
+    Ok(scan(
+        &project_root.extract::<PathBuf>()?,
+        false,
+        require_all,
+        false,
+    )?
+    .export_issues
+    .iter()
+    .map(Into::into)
+    .collect())
 }
 #[pyfunction]
 #[pyo3(signature=(project_root,*,require_all=false))]
-fn find_reexport_issues(project_root: PathBuf, require_all: bool) -> PyResult<Vec<ReexportIssue>> {
-    Ok(scan(&project_root, false, require_all, true)?
-        .reexports
-        .iter()
-        .map(Into::into)
-        .collect())
+fn find_reexport_issues(
+    project_root: &Bound<'_, PyAny>,
+    require_all: bool,
+) -> PyResult<Vec<ReexportIssue>> {
+    Ok(scan(
+        &project_root.extract::<PathBuf>()?,
+        false,
+        require_all,
+        true,
+    )?
+    .reexports
+    .iter()
+    .map(Into::into)
+    .collect())
 }
 #[pyfunction]
 
-fn find_indirect_symbol_imports(project_root: PathBuf) -> PyResult<Vec<IndirectSymbolImport>> {
-    Ok(scan(&project_root, false, false, true)?
-        .indirect
-        .iter()
-        .map(Into::into)
-        .collect())
+fn find_indirect_symbol_imports(
+    project_root: &Bound<'_, PyAny>,
+) -> PyResult<Vec<IndirectSymbolImport>> {
+    Ok(
+        scan(&project_root.extract::<PathBuf>()?, false, false, true)?
+            .indirect
+            .iter()
+            .map(Into::into)
+            .collect(),
+    )
 }
 #[pyfunction]
 
-fn find_tach_interface_issues(project_root: PathBuf) -> PyResult<Vec<TachInterfaceIssue>> {
-    Ok(scan(&project_root, false, false, false)?
-        .tach
-        .iter()
-        .map(Into::into)
-        .collect())
+fn find_tach_interface_issues(
+    project_root: &Bound<'_, PyAny>,
+) -> PyResult<Vec<TachInterfaceIssue>> {
+    Ok(
+        scan(&project_root.extract::<PathBuf>()?, false, false, false)?
+            .tach
+            .iter()
+            .map(Into::into)
+            .collect(),
+    )
 }
 #[pyfunction]
 
-fn find_private_module_imports(project_root: PathBuf) -> PyResult<Vec<PrivateModuleImport>> {
-    Ok(scan(&project_root, false, false, false)?
-        .private_module_imports
-        .iter()
-        .map(Into::into)
-        .collect())
+fn find_private_module_imports(
+    project_root: &Bound<'_, PyAny>,
+) -> PyResult<Vec<PrivateModuleImport>> {
+    Ok(
+        scan(&project_root.extract::<PathBuf>()?, false, false, false)?
+            .private_module_imports
+            .iter()
+            .map(Into::into)
+            .collect(),
+    )
 }
 #[pyfunction]
 
-fn find_private_symbol_imports(project_root: PathBuf) -> PyResult<Vec<PrivateSymbolImport>> {
-    Ok(scan(&project_root, false, false, false)?
-        .private_symbol_imports
-        .iter()
-        .map(Into::into)
-        .collect())
+fn find_private_symbol_imports(
+    project_root: &Bound<'_, PyAny>,
+) -> PyResult<Vec<PrivateSymbolImport>> {
+    Ok(
+        scan(&project_root.extract::<PathBuf>()?, false, false, false)?
+            .private_symbol_imports
+            .iter()
+            .map(Into::into)
+            .collect(),
+    )
 }
 #[pyfunction]
 
-fn find_module_collisions(project_root: PathBuf) -> PyResult<Vec<ModuleCollision>> {
-    Ok(scan(&project_root, false, false, false)?
-        .module_collisions
-        .iter()
-        .map(Into::into)
-        .collect())
+fn find_module_collisions(project_root: &Bound<'_, PyAny>) -> PyResult<Vec<ModuleCollision>> {
+    Ok(
+        scan(&project_root.extract::<PathBuf>()?, false, false, false)?
+            .module_collisions
+            .iter()
+            .map(Into::into)
+            .collect(),
+    )
 }
 #[pyfunction]
 
-fn find_unparsable_modules(project_root: PathBuf) -> PyResult<Vec<UnparsableModule>> {
-    Ok(scan(&project_root, false, false, false)?
-        .unparsable_modules
-        .iter()
-        .map(Into::into)
-        .collect())
+fn find_unparsable_modules(project_root: &Bound<'_, PyAny>) -> PyResult<Vec<UnparsableModule>> {
+    Ok(
+        scan(&project_root.extract::<PathBuf>()?, false, false, false)?
+            .unparsable_modules
+            .iter()
+            .map(Into::into)
+            .collect(),
+    )
 }
 #[pyfunction]
 #[pyo3(name="check_project",signature=(project_root,methods=false,require_all=false,no_reexports=false))]
 fn check_project_py(
-    project_root: PathBuf,
+    project_root: &Bound<'_, PyAny>,
     methods: bool,
     require_all: bool,
     no_reexports: bool,
 ) -> PyResult<(String, i32)> {
+    let project_root = project_root.extract::<PathBuf>()?;
     let findings = scan(&project_root, methods, require_all, no_reexports)?;
     Ok(privata_core::checker::render(&project_root, findings))
 }

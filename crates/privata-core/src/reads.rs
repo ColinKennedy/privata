@@ -47,7 +47,7 @@ impl<'a> Visitor<'a> for Locals {
             }
             _ => (),
         }
-        walk_stmt(self, s)
+        walk_stmt(self, s);
     }
     fn visit_pattern(&mut self, p: &'a Pattern) {
         let name = match p {
@@ -73,7 +73,7 @@ impl<'a> Visitor<'a> for Locals {
     fn visit_comprehension(&mut self, c: &'a Comprehension) {
         self.visit_expr(&c.iter);
         for e in &c.ifs {
-            self.visit_expr(e)
+            self.visit_expr(e);
         }
     }
 }
@@ -117,7 +117,7 @@ impl Reader<'_> {
         if let Some(p) = params {
             locals
                 .names
-                .extend(p.iter().map(|p| p.name().id.to_string()))
+                .extend(p.iter().map(|p| p.name().id.to_string()));
         }
         for name in locals.names.difference(&locals.nonlocals) {
             aliases.remove(name);
@@ -146,7 +146,7 @@ impl Reader<'_> {
         self.visit_expr(&first.iter);
         let saved = self.aliases.clone();
         if let Some(c) = &self.closure {
-            self.aliases = c.clone()
+            self.aliases = c.clone();
         }
         for g in generators {
             for name in names_from_target(&g.target) {
@@ -155,14 +155,14 @@ impl Reader<'_> {
         }
         for (i, g) in generators.iter().enumerate() {
             if i > 0 {
-                self.visit_expr(&g.iter)
+                self.visit_expr(&g.iter);
             }
             for e in &g.ifs {
-                self.visit_expr(e)
+                self.visit_expr(e);
             }
         }
         for e in elts {
-            self.visit_expr(e)
+            self.visit_expr(e);
         }
         self.aliases = saved;
     }
@@ -172,22 +172,22 @@ impl<'a> Visitor<'a> for Reader<'_> {
         match s {
             Stmt::FunctionDef(f) => {
                 for d in &f.decorator_list {
-                    self.visit_expr(&d.expression)
+                    self.visit_expr(&d.expression);
                 }
                 self.visit_parameters(&f.parameters);
                 if let Some(e) = &f.returns {
-                    self.visit_expr(e)
+                    self.visit_expr(e);
                 }
                 self.scope(&f.body, Some(&f.parameters), false);
             }
             Stmt::ClassDef(c) => {
                 for d in &c.decorator_list {
-                    self.visit_expr(&d.expression)
+                    self.visit_expr(&d.expression);
                 }
                 if let Some(args) = &c.arguments {
-                    self.visit_arguments(args)
+                    self.visit_arguments(args);
                 }
-                self.scope(&c.body, None, true)
+                self.scope(&c.body, None, true);
             }
             Stmt::AnnAssign(a) if a.value.is_none() => {
                 self.visit_expr(&a.annotation);
@@ -195,7 +195,7 @@ impl<'a> Visitor<'a> for Reader<'_> {
                     Expr::Attribute(attr) => self.visit_expr(&attr.value),
                     Expr::Subscript(sub) => {
                         self.visit_expr(&sub.value);
-                        self.visit_expr(&sub.slice)
+                        self.visit_expr(&sub.slice);
                     }
                     _ => (),
                 }
@@ -209,7 +209,7 @@ impl<'a> Visitor<'a> for Reader<'_> {
                 for arm in &i.elif_else_clauses {
                     self.aliases = self.bind(&arm.body, saved.clone(), None);
                     if let Some(t) = &arm.test {
-                        self.visit_expr(t)
+                        self.visit_expr(t);
                     }
                     walk_body(self, &arm.body);
                     merged.retain(|name, target| self.aliases.get(name) == Some(target));
@@ -219,7 +219,7 @@ impl<'a> Visitor<'a> for Reader<'_> {
             Stmt::ImportFrom(_) if !self.private => {
                 for (a, _, path) in imports(s, self.m) {
                     if let Some((base, name)) = path.rsplit_once('.') {
-                        self.record(base.into(), name.into(), a.range.start())
+                        self.record(base.into(), name.into(), a.range.start());
                     }
                 }
             }
@@ -243,7 +243,7 @@ impl<'a> Visitor<'a> for Reader<'_> {
                                     .match_indices('.')
                                     .any(|(i, _)| self.interfaces.shadowed.contains(&target[..i])));
                         if !hidden && self.interfaces.known.contains(&target) {
-                            self.record(target, a.attr.id.to_string(), a.range.start())
+                            self.record(target, a.attr.id.to_string(), a.range.start());
                         }
                     }
                 }
@@ -252,7 +252,7 @@ impl<'a> Visitor<'a> for Reader<'_> {
                 let saved = self.aliases.clone();
                 if let Some(p) = &l.parameters {
                     self.visit_parameters(p);
-                    for n in p.iter() {
+                    for n in p {
                         self.aliases.remove(n.name().id.as_str());
                     }
                 }
@@ -275,7 +275,7 @@ impl<'a> Visitor<'a> for Reader<'_> {
             }
             _ => (),
         }
-        walk_expr(self, e)
+        walk_expr(self, e);
     }
 }
 pub fn reads(m: &Module, interfaces: &Interfaces, private: bool) -> HashSet<(String, String, u32)> {

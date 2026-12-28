@@ -67,7 +67,7 @@ impl Types {
                             Expr::Name(_) | Expr::BinOp(_) | Expr::Subscript(_)
                         ) && self.type_expr(&a.value, false) =>
                     {
-                        todo.extend(self.refs(s, true))
+                        todo.extend(self.refs(s, true));
                     }
                     _ => return false,
                 }
@@ -110,14 +110,14 @@ impl Types {
             }
             Expr::StringLiteral(s) if depth > 0 => {
                 if let Ok(p) = ruff_python_parser::parse_expression(s.value.to_str()) {
-                    self.names(&p.syntax().body, out, depth - 1)
+                    self.names(&p.syntax().body, out, depth - 1);
                 }
             }
             Expr::Attribute(a) => self.names(&a.value, out, depth),
             Expr::Starred(a) => self.names(&a.value, out, depth),
             Expr::BinOp(a) if a.op == Operator::BitOr => {
                 self.names(&a.left, out, depth);
-                self.names(&a.right, out, depth)
+                self.names(&a.right, out, depth);
             }
             Expr::Subscript(a) => {
                 self.names(&a.value, out, depth);
@@ -134,12 +134,12 @@ impl Types {
             }
             Expr::Tuple(t) => {
                 for v in &t.elts {
-                    self.names(v, out, depth)
+                    self.names(v, out, depth);
                 }
             }
             Expr::List(t) => {
                 for v in &t.elts {
-                    self.names(v, out, depth)
+                    self.names(v, out, depth);
                 }
             }
             _ => (),
@@ -152,12 +152,12 @@ impl Types {
         match kind.as_str() {
             "NewType" | "TypeVar" => {
                 for a in args.iter().skip(1) {
-                    add(a)
+                    add(a);
                 }
             }
             "ForwardRef" => {
                 if let Some(e) = args.first() {
-                    add(e)
+                    add(e);
                 }
             }
             "TypedDict" | "NamedTuple" => {
@@ -165,7 +165,7 @@ impl Types {
                     let pairs = match fields {
                         Expr::Dict(d) => {
                             for i in &d.items {
-                                add(&i.value)
+                                add(&i.value);
                             }
                             &[][..]
                         }
@@ -176,7 +176,7 @@ impl Types {
                     for p in pairs {
                         if let Expr::Tuple(t) = p {
                             if let Some(v) = t.elts.get(1) {
-                                add(v)
+                                add(v);
                             }
                         }
                     }
@@ -195,7 +195,7 @@ impl Types {
                 "ForwardRef" => k.id == "arg",
                 _ => k.id == "default",
             } {
-                add(&kw.value)
+                add(&kw.value);
             }
         }
     }
@@ -206,29 +206,30 @@ impl Types {
                 for a in f
                     .parameters
                     .iter()
-                    .filter_map(|p| p.annotation())
+                    .filter_map(ruff_python_ast::AnyParameterRef::annotation)
                     .chain(f.returns.as_deref())
                 {
-                    self.names(a, &mut out, 2)
+                    self.names(a, &mut out, 2);
                 }
                 f.type_params.as_deref()
             }
             Stmt::ClassDef(c) => {
                 if let Some(args) = &c.arguments {
                     for b in &args.args {
-                        self.names(b, &mut out, 2)
+                        self.names(b, &mut out, 2);
                     }
                 }
                 for item in &c.body {
                     match item {
-                        Stmt::AnnAssign(a) if matches!(&*a.target,Expr::Name(n) if !n.id.starts_with('_')||self.dictionaries.contains(c.name.id.as_str())) => {
-                            self.names(&a.annotation, &mut out, 2)
+                        Stmt::AnnAssign(a) if matches!(&*a.target,Expr::Name(n) if !n.id.starts_with('_')||self.dictionaries.contains(c.name.id.as_str())) =>
+                        {
+                            self.names(&a.annotation, &mut out, 2);
                         }
                         Stmt::FunctionDef(f)
                             if !f.name.id.starts_with('_')
                                 || f.name.id.starts_with("__") && f.name.id.ends_with("__") =>
                         {
-                            out.extend(self.refs(item, true))
+                            out.extend(self.refs(item, true));
                         }
                         _ => (),
                     }
@@ -246,7 +247,7 @@ impl Types {
                         n == "TypeAlias" || self.aliases.get(n).is_some_and(|a| a == "TypeAlias")
                     }) || self.kind(&a.annotation) == "TypeAlias"
                     {
-                        self.names(v, &mut out, 2)
+                        self.names(v, &mut out, 2);
                     }
                 }
                 None
@@ -266,11 +267,11 @@ impl Types {
             for t in &p.type_params {
                 if let TypeParam::TypeVar(v) = t {
                     if let Some(b) = &v.bound {
-                        self.names(b, &mut out, 2)
+                        self.names(b, &mut out, 2);
                     }
                 }
                 if let Some(d) = t.default() {
-                    self.names(d, &mut out, 2)
+                    self.names(d, &mut out, 2);
                 }
             }
             for t in &p.type_params {
@@ -280,6 +281,7 @@ impl Types {
         out
     }
 }
+#[must_use]
 pub fn reachable(modules: &Modules, used: &Symbols, exempt: bool) -> Symbols {
     let mut reached = Symbols::new();
     for (module, m) in modules {
@@ -311,7 +313,7 @@ pub fn reachable(modules: &Modules, used: &Symbols, exempt: bool) -> Symbols {
                 }
             }
             for n in bound_names(s) {
-                defs.entry(n).or_default().push(s)
+                defs.entry(n).or_default().push(s);
             }
         }
         let candidates: HashSet<_> = m.symbols.iter().map(|s| s.name.as_str()).collect();

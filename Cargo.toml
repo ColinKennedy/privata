@@ -7,5 +7,10 @@ version = "0.15.0"
 edition = "2021"
 license = "MIT"
 
+[workspace.lints.clippy]
+all = "warn"
+pedantic = "warn"
+nursery = "warn"
+
 [profile.release]
 lto = true

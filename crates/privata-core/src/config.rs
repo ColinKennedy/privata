@@ -7,6 +7,7 @@ pub struct Config {
     pub generated: HashSet<PathBuf>,
     pub allow: HashMap<String, Option<HashSet<String>>>,
 }
+#[must_use]
 pub fn identifier(s: &str) -> bool {
     s.split('.').all(|part| {
         !part.is_empty()
@@ -17,6 +18,10 @@ pub fn identifier(s: &str) -> bool {
     })
 }
 impl Config {
+    /// Load the project's privacy rules and generated file paths.
+    ///
+    /// # Errors
+    /// Returns a diagnostic for invalid TOML or invalid Privata settings.
     pub fn load(root: &Path) -> Result<Self, String> {
         let mut config = Self::default();
         let path = root.join("pyproject.toml");

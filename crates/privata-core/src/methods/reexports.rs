@@ -1,6 +1,7 @@
 //! Re-export discovery for public classes, in packages and facade modules.
 
-use std::collections::{HashMap, HashSet};
+use crate::bindings::Modules;
+use std::collections::HashSet;
 
 use ruff_python_ast::{Expr, Stmt, StmtImportFrom};
 
@@ -14,7 +15,7 @@ use crate::models::Module;
 /// re-exports only what its `__all__` names, which is the explicit form of
 /// the same intent: a facade such as `pkg/api.py` that imports `Service` and
 /// lists it in `__all__` publishes that class just as an `__init__.py` would.
-pub fn collect_reexports(modules: &HashMap<String, Module>) -> HashSet<(String, String)> {
+pub fn collect_reexports(modules: &Modules) -> HashSet<(String, String)> {
     let mut reexports = HashSet::new();
 
     for module in modules.values() {
@@ -60,8 +61,7 @@ pub fn collect_reexports(modules: &HashMap<String, Module>) -> HashSet<(String, 
                 let local = alias
                     .asname
                     .as_ref()
-                    .map(|a| a.id.as_str())
-                    .unwrap_or(alias.name.id.as_str());
+                    .map_or(alias.name.id.as_str(), |a| a.id.as_str());
                 if alias.name.id.as_str() == "*" || !is_exposed(local, module, is_package_init) {
                     continue;
                 }
@@ -166,7 +166,7 @@ fn type_checking_guard(expr: &Expr) -> Option<bool> {
         }
     }
     match dotted_name(expr).as_deref() {
-        Some("TYPE_CHECKING") | Some("typing.TYPE_CHECKING") => Some(true),
+        Some("TYPE_CHECKING" | "typing.TYPE_CHECKING") => Some(true),
         _ => None,
     }
 }

@@ -17,7 +17,7 @@ API and the CLI's `argparse` layer.
   `find_*` functions, the finding dataclasses, `__version__`, and the CLI.
   These tests are deliberately black-box; a logic regression should show up
   in `cargo test`, not here.
-- Run `cargo clippy --workspace --all-targets -- -D warnings` and
+- Run `cargo clippy --workspace --all-targets --all-features --locked -- -D warnings` and
   `cargo fmt --all -- --check` before submitting Rust changes.
 - Run `uv run ruff check .`, `uv run ruff format --check .`, `uv run mypy`,
   and `uv run ty check` before submitting Python changes.

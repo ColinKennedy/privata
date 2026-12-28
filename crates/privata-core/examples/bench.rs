@@ -1,6 +1,6 @@
 //! Manual timing harness for privata-core, not part of the shipped crate.
 //!
-//! Usage: cargo run --release --example bench -- <project_root> [--methods] [--repeat N]
+//! Usage: cargo run --release --example bench -- <`project_root`> [--methods] [--repeat N]
 
 use std::path::PathBuf;
 use std::time::Instant;
@@ -43,14 +43,14 @@ fn main() {
         std::fs::write(dump, &last_report).expect("failed to write dump file");
     }
 
-    let total: f64 = durations.iter().map(|d| d.as_secs_f64()).sum();
+    let total: f64 = durations.iter().map(std::time::Duration::as_secs_f64).sum();
     let best = durations
         .iter()
-        .map(|d| d.as_secs_f64())
+        .map(std::time::Duration::as_secs_f64)
         .fold(f64::MAX, f64::min);
     println!(
         "avg={:.3}s best={:.3}s runs={}",
-        total / repeat as f64,
+        total / f64::from(repeat),
         best,
         repeat
     );

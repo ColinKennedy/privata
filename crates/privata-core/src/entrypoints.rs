@@ -15,6 +15,7 @@ static UVICORN_RE: LazyLock<Regex> = LazyLock::new(|| {
 });
 
 /// Return symbols made public by external entrypoint declarations.
+#[must_use]
 pub fn collect_external_entrypoints(project_root: &Path) -> HashSet<(String, String)> {
     let mut pairs = load_pyproject_entrypoints(project_root);
     pairs.extend(load_shell_uvicorn_entrypoints(project_root));
@@ -65,7 +66,7 @@ fn entrypoint_shell_files(project_root: &Path) -> Vec<PathBuf> {
             let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
                 continue;
             };
-            if name.ends_with(".sh") || name.starts_with("Dockerfile") {
+            if path.extension().is_some_and(|ext| ext == "sh") || name.starts_with("Dockerfile") {
                 files.insert(path);
             }
         }
@@ -102,6 +103,7 @@ fn load_shell_uvicorn_entrypoints(project_root: &Path) -> HashSet<(String, Strin
 }
 
 /// Return symbols exposed by Tach interfaces.
+#[must_use]
 pub fn load_tach_interface_exports(project_root: &Path) -> HashSet<(String, String)> {
     literal_interfaces(project_root)
         .into_iter()

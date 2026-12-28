@@ -8,7 +8,7 @@ use ruff_text_size::{Ranged, TextSize};
 use std::collections::HashSet;
 
 #[derive(Default)]
-pub(crate) struct Declaration {
+pub struct Declaration {
     pub names: Option<HashSet<String>>,
     pub offset: Option<TextSize>,
 }
@@ -54,7 +54,7 @@ impl<'a> Visitor<'a> for Writes {
             }
             Stmt::AnnAssign(a) if direct(&a.target) => {
                 if a.value.is_none() {
-                    self.annotation.get_or_insert(s.start());
+                    self.annotation.get_or_insert_with(|| s.start());
                     return;
                 }
                 a.value.as_deref()
@@ -86,16 +86,16 @@ impl<'a> Visitor<'a> for Writes {
     }
     fn visit_expr(&mut self, _: &'a Expr) {}
 }
-pub(crate) fn declaration(tree: &ModModule, strict: bool) -> Declaration {
+pub fn declaration(tree: &ModModule, strict: bool) -> Declaration {
     let mut writes = Writes {
         strict,
         ..Default::default()
     };
     for s in &tree.body {
-        writes.visit_stmt(s)
+        writes.visit_stmt(s);
     }
     if strict && writes.decl.offset.is_none() {
-        writes.decl.offset = writes.annotation
+        writes.decl.offset = writes.annotation;
     }
     writes.decl
 }

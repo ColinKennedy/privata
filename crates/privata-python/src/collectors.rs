@@ -64,18 +64,20 @@ fn inner(modules: Modules) -> HashMap<String, models::Module> {
     modules.into_iter().map(|(name, m)| (name, m.0)).collect()
 }
 #[pyfunction]
-fn collect_modules(source_roots: Vec<PathBuf>) -> Modules {
-    modules::collect_modules(&source_roots)
+fn collect_modules(source_roots: &Bound<'_, PyAny>) -> PyResult<Modules> {
+    let source_roots = source_roots.extract::<Vec<PathBuf>>()?;
+    Ok(modules::collect_modules(&source_roots)
         .into_iter()
         .map(|(name, m)| (name, Module(m)))
-        .collect()
+        .collect())
 }
 #[pyfunction]
-fn collect_module_collisions(source_roots: Vec<PathBuf>) -> Vec<ModuleCollision> {
-    modules::collect_module_collisions(&source_roots)
+fn collect_module_collisions(source_roots: &Bound<'_, PyAny>) -> PyResult<Vec<ModuleCollision>> {
+    let source_roots = source_roots.extract::<Vec<PathBuf>>()?;
+    Ok(modules::collect_module_collisions(&source_roots)
         .iter()
         .map(Into::into)
-        .collect()
+        .collect())
 }
 #[pyfunction]
 fn collect_private_symbol_imports(modules: Modules) -> Vec<PrivateSymbolImport> {
@@ -98,22 +100,32 @@ fn find_cross_imports(modules: Modules, consumers: Option<Modules>) -> Symbols {
 #[pyfunction(signature=(modules,*,public_interface=None,test_references=None,require_all=false))]
 fn collect_method_candidates(
     modules: Modules,
-    public_interface: Option<Symbols>,
-    test_references: Option<HashMap<String, HashSet<String>>>,
+    public_interface: Option<&Bound<'_, PyAny>>,
+    test_references: Option<&Bound<'_, PyAny>>,
     require_all: bool,
-) -> Vec<Method> {
+) -> PyResult<Vec<Method>> {
+    let public_interface = public_interface
+        .map(PyAnyMethods::extract::<Symbols>)
+        .transpose()?;
+    let test_references = test_references
+        .map(PyAnyMethods::extract::<HashMap<String, HashSet<String>>>)
+        .transpose()?;
     let mut data = inner(modules);
     if require_all {
         for m in data.values_mut() {
             if !m.path.ends_with("__init__.py") {
-                m.exports.clear()
+                m.exports.clear();
             }
         }
     }
-    methods::collect_method_candidates(&data, public_interface.as_ref(), test_references.as_ref())
-        .iter()
-        .map(Into::into)
-        .collect()
+    Ok(methods::collect_method_candidates(
+        &data,
+        public_interface.as_ref(),
+        test_references.as_ref(),
+    )
+    .iter()
+    .map(Into::into)
+    .collect())
 }
 #[pyfunction]
 fn collect_reexports(modules: Modules) -> Symbols {
@@ -121,7 +133,7 @@ fn collect_reexports(modules: Modules) -> Symbols {
 }
 #[pyfunction]
 fn referenced_names_by_module(
-    module: Module,
+    module: &Module,
     known_modules: Modules,
 ) -> HashMap<String, HashSet<String>> {
     methods::referenced_names_by_module(&module.0, &inner(known_modules))
@@ -136,22 +148,30 @@ fn collect_export_issues(modules: Modules, require_all: bool) -> Vec<ExportIssue
 #[pyfunction(signature=(modules,*,used_symbols,include_module_exempt_roots=true))]
 fn collect_signature_reachable(
     modules: Modules,
-    used_symbols: Symbols,
+    used_symbols: &Bound<'_, PyAny>,
     include_module_exempt_roots: bool,
-) -> Symbols {
-    privata_core::signatures::reachable(&inner(modules), &used_symbols, include_module_exempt_roots)
+) -> PyResult<Symbols> {
+    Ok(privata_core::signatures::reachable(
+        &inner(modules),
+        &used_symbols.extract()?,
+        include_module_exempt_roots,
+    ))
 }
 #[pyfunction]
-fn source_roots(project_root: PathBuf) -> Vec<PathBuf> {
-    privata_core::source_roots::source_roots(&project_root)
+fn source_roots(project_root: &Bound<'_, PyAny>) -> PyResult<Vec<PathBuf>> {
+    Ok(privata_core::source_roots::source_roots(
+        &project_root.extract::<PathBuf>()?,
+    ))
 }
 #[pyfunction]
-fn generated_version_files(project_root: PathBuf) -> PyResult<HashSet<PathBuf>> {
-    Ok(privata_core::config::Config::load(&project_root)
-        .map_err(super::PrivataConfigError::new_err)?
-        .generated)
+fn generated_version_files(project_root: &Bound<'_, PyAny>) -> PyResult<HashSet<PathBuf>> {
+    Ok(
+        privata_core::config::Config::load(&project_root.extract::<PathBuf>()?)
+            .map_err(super::PrivataConfigError::new_err)?
+            .generated,
+    )
 }
-pub(super) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
+pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<Module>()?;
     m.add_function(wrap_pyfunction!(collect_method_candidates, m)?)?;
     m.add_function(wrap_pyfunction!(collect_module_collisions, m)?)?;

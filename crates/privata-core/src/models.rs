@@ -20,9 +20,9 @@ pub enum SymbolKind {
 impl fmt::Display for SymbolKind {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let s = match self {
-            SymbolKind::Function => "function",
-            SymbolKind::Class => "class",
-            SymbolKind::Variable => "variable",
+            Self::Function => "function",
+            Self::Class => "class",
+            Self::Variable => "variable",
         };
         f.write_str(s)
     }
@@ -70,8 +70,9 @@ pub struct Module {
 }
 
 impl Module {
+    #[must_use]
     pub fn new(name: String, path: PathBuf, package_parts: Vec<String>) -> Self {
-        Module {
+        Self {
             name,
             path,
             package_parts,
@@ -138,11 +139,11 @@ pub enum ExportIssueKind {
 impl fmt::Display for ExportIssueKind {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let s = match self {
-            ExportIssueKind::Unknown => "unknown",
-            ExportIssueKind::MissingAll => "missing_all",
-            ExportIssueKind::NonLiteralAll => "non_literal_all",
-            ExportIssueKind::Private => "private",
-            ExportIssueKind::Missing => "missing",
+            Self::Unknown => "unknown",
+            Self::MissingAll => "missing_all",
+            Self::NonLiteralAll => "non_literal_all",
+            Self::Private => "private",
+            Self::Missing => "missing",
         };
         f.write_str(s)
     }

@@ -1,20 +1,23 @@
 //! Validation for literal `__all__` declarations.
 
-use std::collections::{HashMap, HashSet};
+use crate::bindings::Modules;
+use std::collections::HashSet;
 
 use rayon::prelude::*;
 use ruff_python_ast::{Expr, ModModule, Stmt};
 
 use crate::ast_utils::{lineno_at, names_from_target, NAMESPACE_SEPARATOR};
-use crate::models::{ExportIssue, ExportIssueKind, Module};
+use crate::models::{ExportIssue, ExportIssueKind};
 
 const IGNORED_PUBLIC_BINDINGS: &[&str] = &["logger", "__getattr__", "__dir__"];
 
 /// Return mismatches between literal `__all__` and public bindings.
-pub fn collect_export_issues(modules: &HashMap<String, Module>) -> Vec<ExportIssue> {
+#[must_use]
+pub fn collect_export_issues(modules: &Modules) -> Vec<ExportIssue> {
     export_issues(modules, false)
 }
-pub fn export_issues(modules: &HashMap<String, Module>, strict: bool) -> Vec<ExportIssue> {
+#[must_use]
+pub fn export_issues(modules: &Modules, strict: bool) -> Vec<ExportIssue> {
     let mut issues: Vec<ExportIssue> = modules
         .par_iter()
         .flat_map_iter(|(_, module)| {
@@ -192,11 +195,8 @@ pub(crate) fn bound_names(node: &Stmt) -> Vec<String> {
             .names
             .iter()
             .map(|alias| {
-                alias
-                    .asname
-                    .as_ref()
-                    .map(|a| a.id.to_string())
-                    .unwrap_or_else(|| {
+                alias.asname.as_ref().map_or_else(
+                    || {
                         alias
                             .name
                             .id
@@ -204,7 +204,9 @@ pub(crate) fn bound_names(node: &Stmt) -> Vec<String> {
                             .next()
                             .unwrap_or(alias.name.id.as_str())
                             .to_string()
-                    })
+                    },
+                    |a| a.id.to_string(),
+                )
             })
             .collect(),
         Stmt::ImportFrom(import) => import_from_bound_names(import),
@@ -223,8 +225,7 @@ fn import_from_bound_names(node: &ruff_python_ast::StmtImportFrom) -> Vec<String
             alias
                 .asname
                 .as_ref()
-                .map(|a| a.id.to_string())
-                .unwrap_or_else(|| alias.name.id.to_string())
+                .map_or_else(|| alias.name.id.to_string(), |a| a.id.to_string())
         })
         .collect()
 }
@@ -268,7 +269,7 @@ mod tests {
         std::fs::write(&path, contents).unwrap();
     }
 
-    fn modules_for(tmp: &TempDir) -> HashMap<String, Module> {
+    fn modules_for(tmp: &TempDir) -> Modules {
         collect_modules(&source_roots(tmp.path()))
     }
 

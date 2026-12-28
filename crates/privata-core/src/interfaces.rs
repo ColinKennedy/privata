@@ -34,6 +34,7 @@ pub struct Interfaces {
     pub bindings: HashMap<String, Bindings>,
 }
 impl Interfaces {
+    #[must_use]
     pub fn new(modules: &Modules) -> Self {
         let known = prefixes(modules.keys());
         let mut parents = HashMap::new();
@@ -58,10 +59,11 @@ impl Interfaces {
             .collect();
         Self {
             known,
-            bindings,
             shadowed,
+            bindings,
         }
     }
+    #[must_use]
     pub fn tach(&self, root: &Path, errors: &[UnparsableModule]) -> Vec<Issue> {
         let broken: Names = errors.iter().map(|m| m.module.clone()).collect();
         let unknown = prefixes(broken.iter());
@@ -78,7 +80,9 @@ impl Interfaces {
             if exposed.is_empty() || self.known.contains(&full) || unknown.contains(&full) {
                 continue;
             }
-            let (module, name) = full.rsplit_once('.').unwrap();
+            let Some((module, name)) = full.rsplit_once('.') else {
+                continue;
+            };
             if broken.contains(module) {
                 continue;
             }
@@ -106,6 +110,7 @@ impl Interfaces {
             })
             .collect()
     }
+    #[must_use]
     pub fn reexports(
         &self,
         root: &Path,
@@ -143,7 +148,7 @@ impl Interfaces {
                     name: name.into(),
                     kind,
                     lineno,
-                })
+                });
             };
             let all: HashSet<_> = m
                 .exports
@@ -157,17 +162,17 @@ impl Interfaces {
             let allowed = match config.allow.get(k) {
                 Some(None) => {
                     if all.is_empty() && b.explicit.is_empty() {
-                        add("", "stale_allowlist_module", 0)
+                        add("", "stale_allowlist_module", 0);
                     }
                     continue;
                 }
                 Some(Some(names)) => {
                     if names.is_empty() {
-                        add("", "stale_allowlist_module", 0)
+                        add("", "stale_allowlist_module", 0);
                     }
                     for n in names {
                         if !all.contains(n) && !b.explicit.iter().any(|(name, _)| n == name) {
-                            add(n, "stale_allowlist", 0)
+                            add(n, "stale_allowlist", 0);
                         }
                     }
                     names
@@ -176,18 +181,18 @@ impl Interfaces {
             };
             for (name, line) in &b.explicit {
                 if !allowed.contains(name) {
-                    add(name, "self_reexport", *line)
+                    add(name, "self_reexport", *line);
                 }
             }
             if !all.is_empty() {
-                let decl = crate::declaration::declaration(m.tree.as_ref().unwrap(), strict);
-                let line = lineno_at(
-                    m.line_index.as_ref().unwrap(),
-                    decl.offset.unwrap_or_default(),
-                );
+                let (Some(tree), Some(index)) = (&m.tree, &m.line_index) else {
+                    continue;
+                };
+                let decl = crate::declaration::declaration(tree, strict);
+                let line = lineno_at(index, decl.offset.unwrap_or_default());
                 for name in all {
                     if !allowed.contains(name) {
-                        add(name, "all_reexport", line)
+                        add(name, "all_reexport", line);
                     }
                 }
             }
@@ -211,6 +216,7 @@ impl Interfaces {
         }
         None
     }
+    #[must_use]
     pub fn indirect(&self, modules: &Modules) -> Vec<Indirect> {
         let mut issues = vec![];
         for m in modules.values() {

@@ -193,6 +193,13 @@ fn scope_findings_to_project(
 fn collect_privacy_findings(project_root: &Path, include_methods: bool) -> PrivacyFindings {
     scan(project_root, include_methods, false, false).expect("invalid configuration")
 }
+/// Collect diagnostics for one project on the shared scan pool.
+///
+/// # Errors
+/// Returns the configuration diagnostic if the project settings are invalid.
+///
+/// # Panics
+/// Panics if the OS cannot create the scan worker pool.
 pub fn scan(
     project_root: &Path,
     include_methods: bool,
@@ -211,6 +218,44 @@ pub fn scan(
     workers.install(|| scan_project(project_root, include_methods, strict, no_reexports))
 }
 
+fn private_candidates(
+    modules: &HashMap<String, Module>,
+    local_test_consumers: &HashMap<String, Module>,
+    cross_imports: &HashSet<(String, String)>,
+    package_reexports: &HashSet<(String, String)>,
+    config: &crate::config::Config,
+) -> Vec<Symbol> {
+    let reachable = crate::signatures::reachable(modules, cross_imports, true);
+    let mut candidates: Vec<Symbol> = modules
+        .values()
+        .chain(local_test_consumers.values())
+        .flat_map(|module| module.symbols.iter())
+        .filter(|sym| {
+            let key = (sym.module.clone(), sym.name.clone());
+            !cross_imports.contains(&key)
+                && !reachable.contains(&key)
+                && !config.generated.contains(&sym.path)
+                && !package_reexports.contains(&key)
+        })
+        .cloned()
+        .collect();
+    candidates.sort_by(|a, b| {
+        (a.path.to_string_lossy(), a.lineno).cmp(&(b.path.to_string_lossy(), b.lineno))
+    });
+
+    candidates
+}
+
+fn external_production_roots(roots: &[PathBuf], report_roots: &[PathBuf]) -> Vec<PathBuf> {
+    roots
+        .iter()
+        .filter(|r| {
+            !is_test_source_root(r) && !report_roots.iter().any(|owned| r.starts_with(owned))
+        })
+        .cloned()
+        .collect()
+}
+
 fn scan_project(
     project_root: &Path,
     include_methods: bool,
@@ -225,13 +270,7 @@ fn scan_project(
     let (mut modules, unparsable_modules, module_collisions) =
         collect_modules_collisions_and_errors(strict, &roots);
     let (local_test_roots, external_test_roots) = split_test_source_roots(&report_roots, &roots);
-    let production_roots: Vec<PathBuf> = roots
-        .iter()
-        .filter(|r| {
-            !is_test_source_root(r) && !report_roots.iter().any(|owned| r.starts_with(owned))
-        })
-        .cloned()
-        .collect();
+    let production_roots = external_production_roots(&roots, &report_roots);
     let local_test_consumers = collect_test_consumers(&local_test_roots, &[]);
     let external_test_consumers = collect_test_consumers(&external_test_roots, &[]);
     let nested_test_consumers = collect_test_consumers(&[], &production_roots);
@@ -271,24 +310,13 @@ fn scan_project(
             .chain(&public_interface_exports)
             .cloned(),
     );
-    let reachable = crate::signatures::reachable(&modules, &cross_imports, true);
-    let mut candidates: Vec<Symbol> = modules
-        .values()
-        .chain(local_test_consumers.values())
-        .flat_map(|module| module.symbols.iter())
-        .filter(|sym| {
-            let key = (sym.module.clone(), sym.name.clone());
-            !cross_imports.contains(&key)
-                && !reachable.contains(&key)
-                && !config.generated.contains(&sym.path)
-                && !package_reexports.contains(&key)
-        })
-        .cloned()
-        .collect();
-    candidates.sort_by(|a, b| {
-        (a.path.to_string_lossy(), a.lineno).cmp(&(b.path.to_string_lossy(), b.lineno))
-    });
-
+    let candidates = private_candidates(
+        &modules,
+        &local_test_consumers,
+        &cross_imports,
+        &package_reexports,
+        &config,
+    );
     let method_candidates = if include_methods {
         let mut public_interface = external_entrypoints.clone();
         public_interface.extend(public_interface_exports.iter().cloned());
@@ -296,7 +324,7 @@ fn scan_project(
 
         for (name, m) in &mut modules {
             if strict && !m.path.ends_with("__init__.py") {
-                m.exports.clear()
+                m.exports.clear();
             } else {
                 public_interface.extend(m.exports.iter().map(|s| (name.clone(), s.clone())));
             }
@@ -340,36 +368,43 @@ fn scan_project(
 }
 
 /// Find production source files that could not be parsed.
+#[must_use]
 pub fn find_unparsable_modules(project_root: &Path) -> Vec<UnparsableModule> {
     collect_privacy_findings(project_root, false).unparsable_modules
 }
 
 /// Find symbols that appear module-local and should be private.
+#[must_use]
 pub fn find_private_candidates(project_root: &Path) -> Vec<Symbol> {
     collect_privacy_findings(project_root, false).candidates
 }
 
 /// Find public methods that only their own module refers to.
+#[must_use]
 pub fn find_method_candidates(project_root: &Path) -> Vec<Method> {
     collect_privacy_findings(project_root, true).method_candidates
 }
 
 /// Find private modules imported from outside their package subtree.
+#[must_use]
 pub fn find_private_module_imports(project_root: &Path) -> Vec<PrivateModuleImport> {
     collect_privacy_findings(project_root, false).private_module_imports
 }
 
 /// Find private top-level symbols imported from another production module.
+#[must_use]
 pub fn find_private_symbol_imports(project_root: &Path) -> Vec<PrivateSymbolImport> {
     collect_privacy_findings(project_root, false).private_symbol_imports
 }
 
 /// Find literal `__all__` declarations that are stale or incomplete.
+#[must_use]
 pub fn find_export_issues(project_root: &Path) -> Vec<ExportIssue> {
     collect_privacy_findings(project_root, false).export_issues
 }
 
 /// Find module names that resolve to more than one file across source roots.
+#[must_use]
 pub fn find_module_collisions(project_root: &Path) -> Vec<ModuleCollision> {
     collect_privacy_findings(project_root, false).module_collisions
 }
@@ -383,12 +418,14 @@ pub fn find_module_collisions(project_root: &Path) -> Vec<ModuleCollision> {
 ///
 /// Returns the report text (empty findings still produce a "clean" message)
 /// and the process exit code a CLI should use.
+#[must_use]
 pub fn check_project(project_root: &Path, include_methods: bool) -> (String, i32) {
     let project_root =
         dunce::canonicalize(project_root).unwrap_or_else(|_| project_root.to_path_buf());
     let findings = collect_privacy_findings(&project_root, include_methods);
     render(&project_root, findings)
 }
+#[must_use]
 pub fn render(project_root: &Path, findings: PrivacyFindings) -> (String, i32) {
     let mut sections: Vec<String> = Vec::new();
     if !findings.unparsable_modules.is_empty() {
@@ -468,31 +505,38 @@ pub fn render(project_root: &Path, findings: PrivacyFindings) -> (String, i32) {
         sections.push(text);
     }
     if !findings.indirect.is_empty() {
-        let mut text = format!(
-            "Found {}:\n\n",
-            count(findings.indirect.len(), "indirect symbol import", None)
-        );
-        for i in findings.indirect {
-            let hint = i
-                .defined_in
-                .map(|d| format!("; import from `{d}` instead"))
-                .unwrap_or_default();
-            writeln!(
-                text,
-                "  {}:{}: accesses `{}.{}` indirectly{hint}",
-                display_path(&i.imported_by_path, project_root),
-                i.lineno,
-                i.module,
-                i.name
-            )
-            .unwrap();
-        }
-        sections.push(text);
+        sections.push(print_indirect_imports(findings.indirect, project_root));
     }
     if sections.is_empty() {
         return ("No module privacy issues found.\n".to_string(), 0);
     }
     (sections.join("\n"), 1)
+}
+
+fn print_indirect_imports(
+    indirect: Vec<crate::interfaces::Indirect>,
+    project_root: &Path,
+) -> String {
+    let mut text = format!(
+        "Found {}:\n\n",
+        count(indirect.len(), "indirect symbol import", None)
+    );
+    for i in indirect {
+        let hint = i
+            .defined_in
+            .map(|d| format!("; import from `{d}` instead"))
+            .unwrap_or_default();
+        writeln!(
+            text,
+            "  {}:{}: accesses `{}.{}` indirectly{hint}",
+            display_path(&i.imported_by_path, project_root),
+            i.lineno,
+            i.module,
+            i.name
+        )
+        .unwrap();
+    }
+    text
 }
 
 fn print_unparsable_modules(unparsable: &[UnparsableModule], project_root: &Path) -> String {
@@ -708,10 +752,10 @@ fn count(number: usize, singular: &str, plural: Option<&str>) -> String {
     if number == 1 {
         format!("1 {singular}")
     } else {
-        match plural {
-            Some(plural) => format!("{number} {plural}"),
-            None => format!("{number} {singular}s"),
-        }
+        plural.map_or_else(
+            || format!("{number} {singular}s"),
+            |plural| format!("{number} {plural}"),
+        )
     }
 }
 
@@ -722,15 +766,14 @@ fn wrap_names(text: &str, width: usize) -> Vec<String> {
     let mut lines = Vec::new();
     let mut current = String::new();
     for word in text.split_whitespace() {
-        if current.is_empty() {
-            current.push_str(word);
-        } else if current.chars().count() + 1 + word.chars().count() <= width {
-            current.push(' ');
-            current.push_str(word);
-        } else {
-            lines.push(std::mem::take(&mut current));
-            current.push_str(word);
+        if !current.is_empty() {
+            if current.chars().count() + 1 + word.chars().count() <= width {
+                current.push(' ');
+            } else {
+                lines.push(std::mem::take(&mut current));
+            }
         }
+        current.push_str(word);
     }
     if !current.is_empty() {
         lines.push(current);
@@ -838,7 +881,7 @@ mod tests {
         write(
             tmp.path(),
             "tests/test_guard.py",
-            r#"from app import only_in_tests
+            r"from app import only_in_tests
 def restore(state): return state
 def shared(): pass
 def from_helper(): pass
@@ -852,7 +895,7 @@ def setup_module(module): pass
 def allowed(): pass  # privata: ignore
 class TestGuard:
     def test_method(self): pass
-"#,
+",
         );
         write(
             tmp.path(),
@@ -933,8 +976,7 @@ class TestGuard:
             text.contains(":\n\n  "),
             "each section header is followed by a blank-line-free body"
         );
-        let sections: Vec<&str> = text.trim_end().split("\n\n").collect();
-        assert!(sections.len() >= 2);
+        assert!(text.trim_end().contains("\n\n"));
     }
 
     #[test]

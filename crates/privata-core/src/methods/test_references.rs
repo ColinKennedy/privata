@@ -1,5 +1,6 @@
 //! Reference attribution for co-located test helpers.
 
+use crate::bindings::Modules;
 use std::collections::{HashMap, HashSet};
 
 use ruff_python_ast::visitor::{walk_body, Visitor};
@@ -18,7 +19,7 @@ use crate::models::Module;
 /// for a checker whose findings are acted on by renaming a method.
 pub fn referenced_names_by_module(
     module: &Module,
-    known_modules: &HashMap<String, Module>,
+    known_modules: &Modules,
 ) -> HashMap<String, HashSet<String>> {
     let known: HashSet<String> = known_modules.keys().cloned().collect();
     referenced_names_by_module_names(module, &known)
@@ -27,7 +28,7 @@ pub fn referenced_names_by_module(
 /// The same attribution as [`referenced_names_by_module`], for a caller that
 /// only has the set of known module *names* (e.g. a root-scoped, borrowed
 /// view of a larger module map).
-pub(crate) fn referenced_names_by_module_names(
+pub fn referenced_names_by_module_names(
     module: &Module,
     known_module_names: &HashSet<String>,
 ) -> HashMap<String, HashSet<String>> {
@@ -58,7 +59,7 @@ fn imported_known_modules(
         known_modules: &'a HashSet<String>,
         imported: HashSet<String>,
     }
-    impl<'a, 'b> Visitor<'b> for Collector<'a> {
+    impl<'b> Visitor<'b> for Collector<'_> {
         fn visit_stmt(&mut self, stmt: &'b Stmt) {
             match stmt {
                 Stmt::Import(import) => {

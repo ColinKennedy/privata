@@ -45,8 +45,7 @@ pub fn imports<'a>(s: &'a Stmt, m: &Module) -> Vec<(&'a Alias, String, String)> 
             let local = a
                 .asname
                 .as_ref()
-                .map(|x| x.id.as_str())
-                .unwrap_or_else(|| name.split('.').next().unwrap());
+                .map_or_else(|| name.split('.').next().unwrap(), |x| x.id.as_str());
             let origin = match &from {
                 Some(base) => format!("{base}.{name}"),
                 None if a.asname.is_none() => local.into(),
@@ -128,24 +127,24 @@ impl<'a> Visitor<'a> for Collector<'_> {
         }
         if let Stmt::AugAssign(a) = s {
             for name in names_from_target(&a.target) {
-                self.bind(name)
+                self.bind(name);
             }
         }
         for name in crate::exports::bound_names(s) {
-            self.bind(name)
+            self.bind(name);
         }
         match s {
             Stmt::FunctionDef(_) | Stmt::ClassDef(_) => return,
             Stmt::For(f) => {
                 for n in names_from_target(&f.target) {
-                    self.bind(n)
+                    self.bind(n);
                 }
             }
             Stmt::With(w) => {
                 for i in &w.items {
                     if let Some(t) = &i.optional_vars {
                         for n in names_from_target(t) {
-                            self.bind(n)
+                            self.bind(n);
                         }
                     }
                 }
@@ -154,7 +153,7 @@ impl<'a> Visitor<'a> for Collector<'_> {
                 for h in &t.handlers {
                     let ruff_python_ast::ExceptHandler::ExceptHandler(h) = h;
                     if let Some(n) = &h.name {
-                        self.bind(n.id.to_string())
+                        self.bind(n.id.to_string());
                     }
                 }
             }
@@ -179,17 +178,17 @@ impl<'a> Visitor<'a> for Collector<'_> {
             let guard = crate::exports::type_guard(&i.test);
             self.typing |= guard == Some(true);
             for node in &i.body {
-                self.visit_stmt(node)
+                self.visit_stmt(node);
             }
             self.typing = typing || guard == Some(false);
             for c in &i.elif_else_clauses {
                 for node in &c.body {
-                    self.visit_stmt(node)
+                    self.visit_stmt(node);
                 }
             }
             self.typing = typing;
         } else {
-            walk_stmt(self, s)
+            walk_stmt(self, s);
         }
         self.nested = old;
     }
@@ -207,7 +206,7 @@ pub fn bindings(m: &Module, known: &Names, shadowed: &Names) -> Bindings {
         nested: false,
     };
     for s in &tree.body {
-        c.visit_stmt(s)
+        c.visit_stmt(s);
     }
     let mut result = c.result;
     result.dynamic = crate::exports::has_getattr(&tree.body);
