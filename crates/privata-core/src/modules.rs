@@ -13,8 +13,8 @@ use crate::models::{
     NAMESPACE_SEPARATOR,
 };
 use crate::source_roots::{
-    is_in_ignored_directory, is_nested_test_file, is_test_module_filename, should_skip_source_file,
-    walk_python_files,
+    is_in_ignored_directory, is_nested_test_file, is_test_module_filename, is_test_source_root,
+    should_skip_source_file, walk_python_files,
 };
 
 const ROUTE_DECORATORS: &[&str] = &[
@@ -144,7 +144,10 @@ fn parse_module_file(py_file: PathBuf, source_root: &Path) -> Option<ParsedFile>
             for node in &tree.body {
                 match node {
                     Stmt::FunctionDef(f) => {
-                        if is_framework_callback(f) || is_pytest_fixture(f) {
+                        if is_framework_callback(f)
+                            || is_pytest_fixture(f)
+                            || (is_test_source_root(source_root) && f.name.id.starts_with("test"))
+                        {
                             continue;
                         }
                         maybe_add(
@@ -391,7 +394,7 @@ pub fn collect_modules_collisions_and_errors(
     (modules, unparsable, finish_collisions(paths_by_name))
 }
 
-/// Parse test files for use as import consumers only.
+/// Parse test files for imports and collect helper functions in test roots.
 ///
 /// `test_source_roots` are roots that are themselves test directories, so
 /// every file matching a test-file naming convention counts.
@@ -442,6 +445,23 @@ fn extend_test_consumers(
 }
 
 fn build_test_consumer(py_file: PathBuf, source_root: &Path) -> Option<(String, Module)> {
+    if is_test_source_root(source_root) {
+        let ParsedFile::Module(name, mut module) = parse_module_file(py_file, source_root)? else {
+            return None;
+        };
+        module.symbols.retain(|s| {
+            s.kind == SymbolKind::Function
+                && !matches!(
+                    s.name.as_str(),
+                    "setup_module"
+                        | "teardown_module"
+                        | "setup_function"
+                        | "teardown_function"
+                        | "load_tests"
+                )
+        });
+        return Some((name, module));
+    }
     let rel = py_file.strip_prefix(source_root).unwrap_or(&py_file);
     let mut parts: Vec<String> = rel
         .iter()

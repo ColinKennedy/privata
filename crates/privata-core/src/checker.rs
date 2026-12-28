@@ -47,11 +47,7 @@ fn test_helper_cross_imports(
     for root in test_roots {
         let helpers: HashMap<String, &Module> = modules
             .iter()
-            .filter(|(_, m)| m.path.starts_with(root))
-            .map(|(k, v)| (k.clone(), v))
-            .collect();
-        let consumers: HashMap<String, &Module> = test_consumers
-            .iter()
+            .chain(test_consumers)
             .filter(|(_, m)| m.path.starts_with(root))
             .map(|(k, v)| (k.clone(), v))
             .collect();
@@ -66,7 +62,7 @@ fn test_helper_cross_imports(
                 )
             })
             .collect();
-        for (consumer_name, consumer) in &consumers {
+        for (consumer_name, consumer) in &helpers {
             let Some(tree) = &consumer.tree else { continue };
             used.extend(crate::imports::cross_imports_in_tree(
                 tree,
@@ -225,6 +221,7 @@ fn collect_privacy_findings(project_root: &Path, include_methods: bool) -> Priva
 
     let mut candidates: Vec<Symbol> = modules
         .values()
+        .chain(local_test_consumers.values())
         .flat_map(|module| module.symbols.iter())
         .filter(|sym| {
             let key = (sym.module.clone(), sym.name.clone());
@@ -250,7 +247,15 @@ fn collect_privacy_findings(project_root: &Path, include_methods: bool) -> Priva
             standalone_test_method_references(&modules, &nested_test_consumers),
         ]);
 
-        collect_method_candidates(&modules, Some(&public_interface), Some(&test_refs))
+        let mut methods =
+            collect_method_candidates(&modules, Some(&public_interface), Some(&test_refs));
+        methods.retain(|method| {
+            !method.name.starts_with("test")
+                || !local_test_roots
+                    .iter()
+                    .any(|root| method.path.starts_with(root))
+        });
+        methods
     } else {
         Vec::new()
     };
@@ -613,6 +618,45 @@ mod tests {
         let path = root.join(rel);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(&path, contents).unwrap();
+    }
+
+    #[test]
+    fn explicit_test_root_checks_local_helpers_and_preserves_test_entry_points() {
+        let tmp = TempDir::new().unwrap();
+        write(tmp.path(), "src/app.py", "def only_in_tests(): pass\n");
+        write(
+            tmp.path(),
+            "tests/test_guard.py",
+            r#"from app import only_in_tests
+def restore(state): return state
+def shared(): pass
+def from_helper(): pass
+def test(): restore(1)
+async def testSomething(): pass
+def test_guard(): only_in_tests()
+@pytest.fixture
+def state(): pass
+def pytest_configure(config): pass
+def setup_module(module): pass
+def allowed(): pass  # privata: ignore
+class TestGuard:
+    def test_method(self): pass
+"#,
+        );
+        write(
+            tmp.path(),
+            "tests/test_other.py",
+            "from test_guard import shared\n",
+        );
+        write(tmp.path(), "tests/helpers.py", "from test_guard import from_helper\ndef testAnother(): pass\nclass _Helper:\n    def test_custom(self): pass\n");
+        assert_eq!(find_private_candidates(tmp.path()).len(), 1);
+        write(tmp.path(), "tach.toml", "source_roots = ['src', 'tests']\n");
+        let names: Vec<_> = find_private_candidates(tmp.path())
+            .into_iter()
+            .map(|s| s.name)
+            .collect();
+        assert_eq!(names, ["only_in_tests", "restore"]);
+        assert!(find_method_candidates(tmp.path()).is_empty());
     }
 
     #[test]
