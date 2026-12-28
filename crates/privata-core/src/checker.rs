@@ -759,6 +759,37 @@ mod tests {
     }
 
     #[test]
+    fn strict_exports_and_reexport_checks_can_be_enabled_independently() {
+        let tmp = TempDir::new().unwrap();
+        write(tmp.path(), "src/guard.py", "def restore(): pass\n");
+        write(
+            tmp.path(),
+            "src/api.py",
+            "from guard import restore as restore\n",
+        );
+        write(tmp.path(), "src/client.py", "from api import restore\n");
+
+        // All three files lack __all__. Only api re-exports and only client imports indirectly.
+        for (require_all, no_reexports, expected) in [
+            (false, false, (0, 0, 0)),
+            (true, false, (3, 0, 0)),
+            (false, true, (0, 1, 1)),
+            (true, true, (3, 1, 1)),
+        ] {
+            let findings = scan(tmp.path(), false, require_all, no_reexports).unwrap();
+            let counts = (
+                findings.export_issues.len(),
+                findings.reexports.len(),
+                findings.indirect.len(),
+            );
+            assert_eq!(
+                counts, expected,
+                "require_all={require_all}, no_reexports={no_reexports}"
+            );
+        }
+    }
+
+    #[test]
     fn indirect_reads_respect_shadowing_and_allowlisted_exports() {
         let tmp = TempDir::new().unwrap();
         write(
