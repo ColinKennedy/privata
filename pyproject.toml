@@ -41,8 +41,8 @@ dependencies = []
 
 [project.urls]
 Documentation = "http://privata.nijho.lt/"
-Issues = "https://github.com/basnijholt/privata/issues"
-Repository = "https://github.com/basnijholt/privata"
+Issues = "https://github.com/ColinKennedy/privata/issues"
+Repository = "https://github.com/ColinKennedy/privata"
 
 [project.optional-dependencies]
 dev = [
