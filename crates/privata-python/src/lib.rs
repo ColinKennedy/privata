@@ -543,7 +543,8 @@ fn check_project_py(
     Ok(privata_core::checker::render(&project_root, findings))
 }
 #[pymodule]
-fn _privata(_py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
+#[pyo3(name = "_privata")]
+fn privata(m: &Bound<'_, PyModule>) -> PyResult<()> {
     collectors::register(m)?;
     m.add("__version__", env!("CARGO_PKG_VERSION"))?;
     m.add_class::<Symbol>()?;
