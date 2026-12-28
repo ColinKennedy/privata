@@ -282,7 +282,7 @@ mod tests {
             "def helper() -> int:\n    return 1\n",
         );
         let modules = modules_for(&tmp);
-        assert!(collect_export_issues(&modules).is_empty());
+        assert_eq!(collect_export_issues(&modules), []);
     }
 
     #[test]
@@ -339,7 +339,7 @@ mod tests {
             "__all__ = [\"helper\"]\n\n\ndef helper() -> int:\n    return 1\n",
         );
         let modules = modules_for(&tmp);
-        assert!(collect_export_issues(&modules).is_empty());
+        assert_eq!(collect_export_issues(&modules), []);
     }
 
     #[test]
@@ -351,7 +351,7 @@ mod tests {
             "def _compute() -> list[str]:\n    return []\n\n\n__all__ = _compute()\n\n\ndef helper() -> int:\n    return 1\n",
         );
         let modules = modules_for(&tmp);
-        assert!(collect_export_issues(&modules).is_empty());
+        assert_eq!(collect_export_issues(&modules), []);
     }
 
     #[test]

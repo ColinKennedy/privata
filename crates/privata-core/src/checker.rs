@@ -856,7 +856,7 @@ mod tests {
             "[tool.privata.allow-reexports]\napi = ['run']\n",
         );
         let findings = scan(tmp.path(), false, false, true).unwrap();
-        assert!(findings.reexports.is_empty());
+        assert_eq!(findings.reexports, []);
         assert_eq!(findings.indirect.len(), 1);
     }
 
@@ -869,7 +869,7 @@ mod tests {
             &format!("x = {}0\n", "1 + ".repeat(1200)),
         );
         let findings = scan(tmp.path(), true, true, true).unwrap();
-        assert!(findings.unparsable_modules.is_empty());
+        assert_eq!(findings.unparsable_modules, []);
         assert_eq!(findings.candidates[0].name, "x");
     }
 
@@ -909,7 +909,7 @@ class TestGuard:
             .map(|s| s.name)
             .collect();
         assert_eq!(names, ["only_in_tests", "restore"]);
-        assert!(find_method_candidates(tmp.path()).is_empty());
+        assert_eq!(find_method_candidates(tmp.path()), []);
     }
 
     #[test]

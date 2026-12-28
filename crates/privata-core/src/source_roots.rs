@@ -282,7 +282,7 @@ mod tests {
     #[test]
     fn privata_search_paths_are_empty_by_default() {
         let tmp = TempDir::new().unwrap();
-        assert!(privata_search_paths(tmp.path()).is_empty());
+        assert_eq!(privata_search_paths(tmp.path()), Vec::<PathBuf>::new());
     }
 
     #[test]

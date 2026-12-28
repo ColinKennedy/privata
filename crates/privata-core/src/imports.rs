@@ -544,7 +544,7 @@ mod tests {
             "from ._internal import helper\n\nVALUE = helper()\n",
         );
         let modules = modules_for(&tmp);
-        assert!(collect_private_module_imports(&modules).is_empty());
+        assert_eq!(collect_private_module_imports(&modules), []);
     }
 
     #[test]
@@ -593,7 +593,7 @@ mod tests {
             "from .producer import _PrivateService\n\nclass _PrivateService:\n    pass\n",
         );
         let modules = modules_for(&tmp);
-        assert!(collect_private_symbol_imports(&modules).is_empty());
+        assert_eq!(collect_private_symbol_imports(&modules), []);
     }
 
     #[test]

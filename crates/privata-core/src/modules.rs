@@ -742,7 +742,7 @@ mod tests {
             "def helper() -> int:\n    return 1\n\n\nclass Widget:\n    pass\n\n\nVALUE = 1\n\ntype Alias = int\n",
         );
         let (modules, unparsable) = collect_modules_with_errors(&[tmp.path().join("src")]);
-        assert!(unparsable.is_empty());
+        assert_eq!(unparsable, []);
         let module = &modules["pkg.mod"];
         assert!(has_symbol(module, "helper"));
         assert!(has_symbol(module, "Widget"));
@@ -911,7 +911,7 @@ mod tests {
         assert_eq!(unparsable.len(), 1);
         assert_eq!(unparsable[0].module, "pkg.broken");
         assert_eq!(unparsable[0].lineno, 1);
-        assert!(!unparsable[0].message.is_empty());
+        assert_ne!(unparsable[0].message, "");
     }
 
     #[test]
