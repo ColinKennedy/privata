@@ -138,11 +138,9 @@ fn references_by_module(modules: &Modules) -> HashMap<String, HashSet<String>> {
     let pairs: Vec<(String, String)> = modules
         .par_iter()
         .flat_map_iter(|(module_name, module)| {
-            let names = module
-                .tree
-                .as_ref()
-                .map(|tree| crate::ast_utils::referenced_names(&tree.body))
-                .unwrap_or_default();
+            let names = module.tree.as_ref().map_or_else(HashSet::new, |tree| {
+                crate::ast_utils::referenced_names(&tree.body)
+            });
             names
                 .into_iter()
                 .map(move |name| (name, module_name.clone()))

@@ -524,8 +524,7 @@ fn print_indirect_imports(
     for i in indirect {
         let hint = i
             .defined_in
-            .map(|d| format!("; import from `{d}` instead"))
-            .unwrap_or_default();
+            .map_or_else(String::new, |d| format!("; import from `{d}` instead"));
         writeln!(
             text,
             "  {}:{}: accesses `{}.{}` indirectly{hint}",
