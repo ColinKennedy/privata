@@ -13,7 +13,7 @@ API and the CLI's `argparse` layer.
   toolchain must be installed.
 - Run `cargo test --workspace` for the core checker logic — this is the
   primary test suite and is where nearly all behavior coverage lives.
-- Run `uv run pytest` for the Python binding surface: the seven public
+- Run `uv run pytest` for the Python binding surface: the public
   `find_*` functions, the finding dataclasses, `__version__`, and the CLI.
   These tests are deliberately black-box; a logic regression should show up
   in `cargo test`, not here.
@@ -31,11 +31,9 @@ API and the CLI's `argparse` layer.
   the same way the original Python modules were (`modules.rs`, `imports.rs`,
   `exports.rs`, `entrypoints.rs`, `methods/`, `checker.rs`), plus each
   module's own `#[cfg(test)]` unit tests.
-- `crates/privata-python/src/lib.rs` contains the PyO3 bindings. Only the
-  project-root-driven `find_*` functions are exposed — the lower-level
-  `collect_*` helpers that pass `Module` objects (each carrying a parsed
-  AST) between calls stay internal to Rust, since there's no practical way
-  to hand a parsed AST across the Python/Rust boundary.
+- `crates/privata-python/src/lib.rs` contains the PyO3 bindings. The project-level
+  checks and lower-level collectors share the Rust implementation. Collectors
+  exchange opaque Module objects that keep the parsed AST in Rust.
 - `python/privata/__init__.py` re-exports the bound functions and types.
   `python/privata/cli.py` is the `argparse` entry point; it calls into Rust
   for the scan and prints the returned report text itself (not from Rust),

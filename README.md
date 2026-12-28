@@ -65,6 +65,23 @@ Run Privata from a project root:
 privata .
 ```
 
+Pass `--require-all` to require a single unconditional literal list or tuple of
+strings in `__all__`. Empty modules, docstrings, future imports and
+`__main__.py` do not by themselves require a declaration.
+
+Pass `--no-reexports` to report explicit re-exports and reads through an
+intermediate module. To permit selected re-exports, add this to `pyproject.toml`.
+Use `"*"` to permit every name from one module. Consumers still need to import
+directly from the defining module.
+
+```toml
+[tool.privata.allow-reexports]
+"example.api" = ["Service"]
+```
+
+Privata checks literal Tach interface targets and keeps types reachable through
+public signatures public. Invalid Privata configuration exits with status 2.
+
 Privata uses `tach.toml` `source_roots` when present.
 Otherwise it prefers `src/` when that directory exists, and falls back to scanning the project root while ignoring tests, virtualenvs, build output, docs output, and hidden tooling directories.
 
@@ -175,7 +192,7 @@ If your code dispatches that way, use `__all__`, a Tach interface entry, or `# p
 Privata intentionally ignores imports from its own `tests/`.
 If a symbol is only imported by its own test suite, Privata treats that symbol as private. Imports from another project's test suite keep the symbol public.
 
-**Exception — test helper modules in a test source root:** when `tach.toml` lists a directory such as `tests/` under `source_roots`, non-test files inside that root (e.g. `tests/something.py`) are scanned as ordinary modules. Imports from co-located test files *do* count as cross-module usage in this case, because those helper modules exist solely to serve the test suite. A symbol that at least one test file imports is treated as public; a symbol that no test file imports is still flagged as a private candidate.
+When `tach.toml` lists `tests` in `source_roots`, Privata checks ordinary helper modules there and top-level helper functions in test files. For example, `restore` in `tests/test_guard.py` is a private candidate unless another module in the same test root imports it. Functions beginning with `test`, pytest fixtures, hooks and module/function setup and teardown callbacks are exempt. Imports from these tests count only for helpers in their own test root.
 For methods, a test file that imports a helper module certifies every method name that file mentions. Attribution is per file rather than per receiver, so a helper a test never imports is still checked, while a helper it does import is credited generously.
 
 ## Development

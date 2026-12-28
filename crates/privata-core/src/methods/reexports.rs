@@ -36,19 +36,26 @@ pub fn collect_reexports(modules: &HashMap<String, Module>) -> HashSet<(String, 
                 continue;
             };
 
+            let Some(source_tree) = &source_module.tree else {
+                continue;
+            };
+            let defined: HashSet<_> = source_tree
+                .body
+                .iter()
+                .filter(|s| !matches!(s, Stmt::Import(_) | Stmt::ImportFrom(_)))
+                .flat_map(crate::exports::bound_names)
+                .filter(|n| !n.starts_with('_'))
+                .collect();
             if node.names.iter().any(|alias| alias.name.id.as_str() == "*") {
-                for symbol in &source_module.symbols {
-                    if is_exposed(&symbol.name, module, is_package_init) {
-                        reexports.insert((source.clone(), symbol.name.clone()));
+                let listed = crate::declaration::declaration(source_tree, true).names;
+                for name in &defined {
+                    if listed.as_ref().is_none_or(|names| names.contains(name))
+                        && is_exposed(name, module, is_package_init)
+                    {
+                        reexports.insert((source.clone(), name.clone()));
                     }
                 }
             }
-
-            let defined: HashSet<&str> = source_module
-                .symbols
-                .iter()
-                .map(|s| s.name.as_str())
-                .collect();
             for alias in &node.names {
                 let local = alias
                     .asname

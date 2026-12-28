@@ -407,6 +407,12 @@ impl<'a, 'b> Visitor<'b> for PrivateSymbolImportPass<'a> {
 pub fn collect_private_symbol_imports(
     modules: &HashMap<String, Module>,
 ) -> Vec<PrivateSymbolImport> {
+    private_accesses(modules, &crate::interfaces::Interfaces::new(modules))
+}
+pub(crate) fn private_accesses(
+    modules: &HashMap<String, Module>,
+    interfaces: &crate::interfaces::Interfaces,
+) -> Vec<PrivateSymbolImport> {
     let private_symbols: HashMap<String, HashMap<String, &Symbol>> = modules
         .iter()
         .filter(|(_, module)| !module.private_symbols.is_empty())
@@ -433,6 +439,17 @@ pub fn collect_private_symbol_imports(
             };
             walk_body(&mut pass, &tree.body);
 
+            if !private_symbols.is_empty() {
+                pass.findings.extend(
+                    crate::reads::reads(consumer, interfaces, true)
+                        .into_iter()
+                        .filter(|(module, name, _)| {
+                            private_symbols
+                                .get(module)
+                                .is_some_and(|symbols| symbols.contains_key(name))
+                        }),
+                );
+            }
             let mut local = Vec::new();
             for (source, name, lineno) in pass.findings {
                 if source == consumer.name {

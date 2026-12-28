@@ -56,6 +56,7 @@ pub struct Method {
 }
 
 /// A parsed Python module with its top-level symbols.
+#[derive(Clone)]
 pub struct Module {
     pub name: String,
     pub path: PathBuf,
@@ -124,6 +125,8 @@ pub struct PrivateSymbolImport {
 /// The kind of mismatch between a literal `__all__` and public module bindings.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ExportIssueKind {
+    MissingAll,
+    NonLiteralAll,
     /// `__all__` names something that is not bound in the module.
     Unknown,
     /// `__all__` names a private binding.
@@ -136,6 +139,8 @@ impl fmt::Display for ExportIssueKind {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let s = match self {
             ExportIssueKind::Unknown => "unknown",
+            ExportIssueKind::MissingAll => "missing_all",
+            ExportIssueKind::NonLiteralAll => "non_literal_all",
             ExportIssueKind::Private => "private",
             ExportIssueKind::Missing => "missing",
         };

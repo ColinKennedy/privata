@@ -4,17 +4,17 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use rayon::prelude::*;
-use ruff_python_ast::{Expr, ModModule, Stmt, StmtClassDef, StmtFunctionDef};
+use ruff_python_ast::{Expr, Stmt, StmtClassDef, StmtFunctionDef};
 use ruff_source_file::LineIndex;
 
-use crate::ast_utils::{dotted_name, lineno_at, names_from_target, string_literal_set};
+use crate::ast_utils::{dotted_name, lineno_at, names_from_target};
 use crate::models::{
     Module, ModuleCollision, Symbol, SymbolCandidate, SymbolKind, UnparsableModule,
     NAMESPACE_SEPARATOR,
 };
 use crate::source_roots::{
-    is_in_ignored_directory, is_nested_test_file, is_test_module_filename, should_skip_source_file,
-    walk_python_files,
+    is_in_ignored_directory, is_nested_test_file, is_test_module_filename, is_test_source_root,
+    should_skip_source_file, walk_python_files,
 };
 
 const ROUTE_DECORATORS: &[&str] = &[
@@ -112,11 +112,20 @@ enum ParsedFile {
 ///
 /// Returns `None` when the file's path does not resolve to a module name
 /// (mirrors the `continue` in the original sequential scan).
-fn parse_module_file(py_file: PathBuf, source_root: &Path) -> Option<ParsedFile> {
+fn parse_module_file(py_file: PathBuf, source_root: &Path, strict: bool) -> Option<ParsedFile> {
     let mod_name = module_name_from_path(&py_file, source_root)?;
 
-    let source = std::fs::read_to_string(&py_file)
-        .unwrap_or_else(|err| panic!("failed to read {}: {err}", py_file.display()));
+    let source = match std::fs::read_to_string(&py_file) {
+        Ok(source) => source,
+        Err(error) => {
+            return Some(ParsedFile::Unparsable(UnparsableModule {
+                module: mod_name,
+                path: py_file,
+                lineno: 1,
+                message: format!("failed to read source: {error}"),
+            }))
+        }
+    };
 
     match ruff_python_parser::parse_module(&source) {
         Err(error) => {
@@ -131,7 +140,7 @@ fn parse_module_file(py_file: PathBuf, source_root: &Path) -> Option<ParsedFile>
         Ok(parsed) => {
             let tree = parsed.into_syntax();
             let line_index = LineIndex::from_source_text(&source);
-            let explicit_exports = extract_all(&tree);
+            let explicit_exports = crate::declaration::declaration(&tree, strict).names;
             let framework_related_names = collect_framework_related_names(&tree.body);
             let mut pydantic_model_names: HashSet<String> = HashSet::new();
             let file_ignored_lines = ignored_lines(&source);
@@ -144,7 +153,10 @@ fn parse_module_file(py_file: PathBuf, source_root: &Path) -> Option<ParsedFile>
             for node in &tree.body {
                 match node {
                     Stmt::FunctionDef(f) => {
-                        if is_framework_callback(f) || is_pytest_fixture(f) {
+                        if is_framework_callback(f)
+                            || is_pytest_fixture(f)
+                            || (is_test_source_root(source_root) && f.name.id.starts_with("test"))
+                        {
                             continue;
                         }
                         maybe_add(
@@ -157,7 +169,11 @@ fn parse_module_file(py_file: PathBuf, source_root: &Path) -> Option<ParsedFile>
                                 kind: SymbolKind::Function,
                                 lineno: lineno_at(&line_index, f.name.range.start()),
                             },
-                            explicit_exports.as_ref(),
+                            if strict && !is_package_init {
+                                None
+                            } else {
+                                explicit_exports.as_ref()
+                            },
                             &framework_related_names,
                             &file_ignored_lines,
                         );
@@ -177,7 +193,11 @@ fn parse_module_file(py_file: PathBuf, source_root: &Path) -> Option<ParsedFile>
                                 kind: SymbolKind::Class,
                                 lineno: lineno_at(&line_index, c.name.range.start()),
                             },
-                            explicit_exports.as_ref(),
+                            if strict && !is_package_init {
+                                None
+                            } else {
+                                explicit_exports.as_ref()
+                            },
                             &framework_related_names,
                             &file_ignored_lines,
                         );
@@ -198,7 +218,11 @@ fn parse_module_file(py_file: PathBuf, source_root: &Path) -> Option<ParsedFile>
                                         kind: SymbolKind::Variable,
                                         lineno: lineno_at(&line_index, a.range.start()),
                                     },
-                                    explicit_exports.as_ref(),
+                                    if strict && !is_package_init {
+                                        None
+                                    } else {
+                                        explicit_exports.as_ref()
+                                    },
                                     &framework_related_names,
                                     &file_ignored_lines,
                                 );
@@ -222,7 +246,11 @@ fn parse_module_file(py_file: PathBuf, source_root: &Path) -> Option<ParsedFile>
                                     kind: SymbolKind::Variable,
                                     lineno: lineno_at(&line_index, a.range.start()),
                                 },
-                                explicit_exports.as_ref(),
+                                if strict && !is_package_init {
+                                    None
+                                } else {
+                                    explicit_exports.as_ref()
+                                },
                                 &framework_related_names,
                                 &file_ignored_lines,
                             );
@@ -240,7 +268,11 @@ fn parse_module_file(py_file: PathBuf, source_root: &Path) -> Option<ParsedFile>
                                     kind: SymbolKind::Variable,
                                     lineno: lineno_at(&line_index, t.range.start()),
                                 },
-                                explicit_exports.as_ref(),
+                                if strict && !is_package_init {
+                                    None
+                                } else {
+                                    explicit_exports.as_ref()
+                                },
                                 &framework_related_names,
                                 &file_ignored_lines,
                             );
@@ -285,7 +317,7 @@ pub fn collect_modules_with_errors(
 
         let parsed: Vec<ParsedFile> = files
             .into_par_iter()
-            .filter_map(|py_file| parse_module_file(py_file, source_root))
+            .filter_map(|py_file| parse_module_file(py_file, source_root, false))
             .collect();
 
         for outcome in parsed {
@@ -359,6 +391,7 @@ fn finish_collisions(paths_by_name: HashMap<String, HashSet<PathBuf>>) -> Vec<Mo
 /// [`collect_module_collisions`] separately over the same `source_roots`: both
 /// would otherwise re-walk and re-filter an identical file list.
 pub fn collect_modules_collisions_and_errors(
+    strict: bool,
     source_roots: &[PathBuf],
 ) -> (
     HashMap<String, Module>,
@@ -375,7 +408,7 @@ pub fn collect_modules_collisions_and_errors(
 
         let parsed: Vec<ParsedFile> = files
             .into_par_iter()
-            .filter_map(|py_file| parse_module_file(py_file, source_root))
+            .filter_map(|py_file| parse_module_file(py_file, source_root, strict))
             .collect();
 
         for outcome in parsed {
@@ -391,7 +424,7 @@ pub fn collect_modules_collisions_and_errors(
     (modules, unparsable, finish_collisions(paths_by_name))
 }
 
-/// Parse test files for use as import consumers only.
+/// Parse test files for imports and collect helper functions in test roots.
 ///
 /// `test_source_roots` are roots that are themselves test directories, so
 /// every file matching a test-file naming convention counts.
@@ -442,6 +475,24 @@ fn extend_test_consumers(
 }
 
 fn build_test_consumer(py_file: PathBuf, source_root: &Path) -> Option<(String, Module)> {
+    if is_test_source_root(source_root) {
+        let ParsedFile::Module(name, mut module) = parse_module_file(py_file, source_root, false)?
+        else {
+            return None;
+        };
+        module.symbols.retain(|s| {
+            s.kind == SymbolKind::Function
+                && !matches!(
+                    s.name.as_str(),
+                    "setup_module"
+                        | "teardown_module"
+                        | "setup_function"
+                        | "teardown_function"
+                        | "load_tests"
+                )
+        });
+        return Some((name, module));
+    }
     let rel = py_file.strip_prefix(source_root).unwrap_or(&py_file);
     let mut parts: Vec<String> = rel
         .iter()
@@ -463,21 +514,6 @@ fn build_test_consumer(py_file: PathBuf, source_root: &Path) -> Option<(String, 
     module.tree = Some(tree);
     module.line_index = Some(line_index);
     Some((mod_name, module))
-}
-
-fn extract_all(tree: &ModModule) -> Option<HashSet<String>> {
-    for node in &tree.body {
-        if let Stmt::Assign(assign) = node {
-            for target in &assign.targets {
-                if let Expr::Name(name) = target {
-                    if name.id.as_str() == "__all__" {
-                        return string_literal_set(&assign.value);
-                    }
-                }
-            }
-        }
-    }
-    None
 }
 
 fn decorator_attr_name(decorator: &Expr) -> Option<String> {
