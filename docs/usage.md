@@ -26,34 +26,22 @@ See [Adopting Privata Incrementally](getting-started.md#adopting-privata-increme
 
 ## Pre-Commit
 
-Add Privata to another repository's `.pre-commit-config.yaml`:
+With `privata` on your PATH, use a local hook to run the installed fork.
 
 ```yaml
 repos:
-  - repo: https://github.com/basnijholt/privata
-    rev: v0.11.1
+  - repo: local
     hooks:
       - id: privata
+        name: privata
+        entry: privata .
+        language: system
+        pass_filenames: false
+        always_run: true
 ```
 
-The hook runs `privata .` once per commit, so it checks the repository as a whole instead of only the changed files.
-Run `pre-commit autoupdate` to move `rev` to the newest release.
-
-For a less strict setup, use the manual hook:
-
-```yaml
-repos:
-  - repo: https://github.com/basnijholt/privata
-    rev: v0.11.1
-    hooks:
-      - id: privata-manual
-```
-
-Then run it on demand:
-
-```bash
-pre-commit run --hook-stage manual privata-manual --all-files
-```
+For manual use, add `stages: [manual]` to the hook and run
+`pre-commit run --hook-stage manual privata --all-files`.
 
 ## Public Symbols
 

@@ -1,12 +1,12 @@
-# test-privata
+# privatable
 
 This Rust port of [Privata](https://github.com/basnijholt/privata) installs the
 `privata` command and Python package. Use separate environments for the two
 distributions because they provide the same files.
 
 [![License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-[![PyPI](https://img.shields.io/pypi/v/test-privata.svg)](https://pypi.org/project/test-privata/)
-[![Python Versions](https://img.shields.io/pypi/pyversions/test-privata.svg)](https://pypi.org/project/test-privata/)
+[![PyPI](https://img.shields.io/pypi/v/privatable.svg)](https://pypi.org/project/privatable/)
+[![Python Versions](https://img.shields.io/pypi/pyversions/privatable.svg)](https://pypi.org/project/privatable/)
 [![Docs](https://img.shields.io/badge/docs-privata.nijho.lt-blue)](http://privata.nijho.lt/)
 
 <img src="docs/assets/logo.svg" alt="Privata logo" align="right" width="120" />
@@ -50,7 +50,7 @@ Found 1 public symbol that could be made private:
 ## Install
 
 ```bash
-uv tool install test-privata
+uv tool install privatable
 ```
 
 For local development:

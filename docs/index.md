@@ -13,12 +13,12 @@ icon: lucide/shield-check
 Privata scans Python source roots and reports public symbols and methods that are only used inside their own module.
 It also reports private module imports that cross package boundaries.
 
-[PyPI package](https://pypi.org/project/privata/) · [GitHub repository](https://github.com/basnijholt/privata)
+[PyPI package](https://pypi.org/project/privatable/) · [GitHub repository](https://github.com/ColinKennedy/privata)
 
 ## Quick Start
 
 ```bash
-uv tool install privata
+uv tool install privatable
 privata .
 ```
 

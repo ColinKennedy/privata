@@ -8,7 +8,7 @@ site_author = "Bas Nijholt"
 site_url = "http://privata.nijho.lt/"
 copyright = "Copyright &copy; 2026 Bas Nijholt"
 
-repo_url = "https://github.com/basnijholt/privata"
+repo_url = "https://github.com/ColinKennedy/privata"
 repo_name = "GitHub"
 edit_uri = "edit/main/docs"
 
@@ -76,11 +76,11 @@ generator = false
 
 [[project.extra.social]]
 icon = "fontawesome/brands/github"
-link = "https://github.com/basnijholt/privata"
+link = "https://github.com/ColinKennedy/privata"
 
 [[project.extra.social]]
 icon = "fontawesome/brands/python"
-link = "https://pypi.org/project/privata/"
+link = "https://pypi.org/project/privatable/"
 
 [project.markdown_extensions.gfm_admonition]
 
