@@ -10,7 +10,7 @@ copyright = "Copyright &copy; 2026 Bas Nijholt"
 
 repo_url = "https://github.com/ColinKennedy/privata"
 repo_name = "GitHub"
-edit_uri = "edit/main/docs"
+edit_uri = "edit/release/docs"
 
 nav = [
   { "Home" = "index.md" },

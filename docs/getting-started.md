@@ -37,7 +37,7 @@ Use a separate environment if you also use upstream Privata.
 === "From source"
 
     ```bash
-    git clone --branch test-release https://github.com/ColinKennedy/privata.git
+    git clone --branch release https://github.com/ColinKennedy/privata.git
     cd privata
     uv sync --extra dev
     ```
