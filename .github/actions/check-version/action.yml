@@ -1,0 +1,38 @@
+name: Check workspace version
+description: Require a higher stable version and a matching Cargo.lock
+inputs:
+  base-sha:
+    description: Commit to compare against
+    required: true
+outputs:
+  tag:
+    description: Validated release tag
+    value: ${{ steps.check.outputs.tag }}
+runs:
+  using: composite
+  steps:
+    - id: check
+      shell: bash
+      env:
+        BASE_SHA: ${{ inputs.base-sha }}
+      run: |
+        git show "$BASE_SHA:Cargo.toml" > "$RUNNER_TEMP/base.toml"
+        python3 - "$RUNNER_TEMP/base.toml" <<'PY' >> "$GITHUB_OUTPUT"
+        import re
+        import sys
+        import tomllib
+
+        def version(path):
+            with open(path, "rb") as manifest:
+                value = tomllib.load(manifest)["workspace"]["package"]["version"]
+            if not re.fullmatch(r"(0|[1-9][0-9]*)(\.(0|[1-9][0-9]*)){2}", value):
+                sys.exit(f"Expected a stable X.Y.Z version, got {value}")
+            return tuple(map(int, value.split(".")))
+
+        base = version(sys.argv[1])
+        current = version("Cargo.toml")
+        if current <= base:
+            sys.exit(f"Bump [workspace.package].version above {'.'.join(map(str, base))} in Cargo.toml")
+        print("tag=v" + ".".join(map(str, current)))
+        PY
+        cargo metadata --locked --format-version 1 > /dev/null
