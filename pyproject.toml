@@ -3,7 +3,7 @@ requires = ["maturin>=1.9,<2.0"]
 build-backend = "maturin"
 
 [project]
-name = "test-privata"
+name = "privatable"
 dynamic = ["version"]
 description = "A Python module privacy checker for keeping public interfaces intentional."
 readme = "README.md"
@@ -41,8 +41,8 @@ dependencies = []
 
 [project.urls]
 Documentation = "http://privata.nijho.lt/"
-Issues = "https://github.com/basnijholt/privata/issues"
-Repository = "https://github.com/basnijholt/privata"
+Issues = "https://github.com/ColinKennedy/privata/issues"
+Repository = "https://github.com/ColinKennedy/privata"
 
 [project.optional-dependencies]
 dev = [

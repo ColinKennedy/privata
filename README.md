@@ -1,9 +1,12 @@
-# Privata
+# privatable
+
+This Rust port of [Privata](https://github.com/basnijholt/privata) installs the
+`privata` command and Python package. Use separate environments for the two
+distributions because they provide the same files.
 
 [![License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-[![CI](https://github.com/basnijholt/privata/actions/workflows/ci.yml/badge.svg)](https://github.com/basnijholt/privata/actions/workflows/ci.yml)
-[![PyPI](https://img.shields.io/pypi/v/privata.svg)](https://pypi.org/project/privata/)
-[![Python Versions](https://img.shields.io/pypi/pyversions/privata.svg)](https://pypi.org/project/privata/)
+[![PyPI](https://img.shields.io/pypi/v/privatable.svg)](https://pypi.org/project/privatable/)
+[![Python Versions](https://img.shields.io/pypi/pyversions/privatable.svg)](https://pypi.org/project/privatable/)
 [![Docs](https://img.shields.io/badge/docs-privata.nijho.lt-blue)](http://privata.nijho.lt/)
 
 <img src="docs/assets/logo.svg" alt="Privata logo" align="right" width="120" />
@@ -11,7 +14,7 @@
 Find Python code that looks public but is only used privately.
 
 Privata is a static checker for keeping module boundaries intentional.
-It scans your production Python modules and reports five kinds of interface drift:
+It scans your production Python modules and reports interface issues including
 
 - public top-level functions, classes, variables, and type aliases that are only used inside their own module
 - public methods such as `Service.helper` that no other production module ever refers to (opt in with `--methods`)
@@ -47,7 +50,7 @@ Found 1 public symbol that could be made private:
 ## Install
 
 ```bash
-uv tool install privata
+uv tool install privatable
 ```
 
 For local development:
@@ -65,6 +68,23 @@ Run Privata from a project root:
 privata .
 ```
 
+Pass `--require-all` to require a single unconditional literal list or tuple of
+strings in `__all__`. Empty modules, docstrings, future imports and
+`__main__.py` do not by themselves require a declaration.
+
+Pass `--no-reexports` to report explicit re-exports and reads through an
+intermediate module. To permit selected re-exports, add this to `pyproject.toml`.
+Use `"*"` to permit every name from one module. Consumers still need to import
+directly from the defining module.
+
+```toml
+[tool.privata.allow-reexports]
+"example.api" = ["Service"]
+```
+
+Privata checks literal Tach interface targets and keeps types reachable through
+public signatures public. Invalid Privata configuration exits with status 2.
+
 Privata uses `tach.toml` `source_roots` when present.
 Otherwise it prefers `src/` when that directory exists, and falls back to scanning the project root while ignoring tests, virtualenvs, build output, docs output, and hidden tooling directories.
 
@@ -77,30 +97,18 @@ privata_search_paths = ["python"]
 
 This searches all of `python/` so usage elsewhere in the tree is recognized, but only reports findings inside `python/some/subfolder`.
 
-Use Privata as a pre-commit hook in another repository:
+With `privata` installed on your PATH, add this local pre-commit hook.
 
 ```yaml
 repos:
-  - repo: https://github.com/basnijholt/privata
-    rev: v0.8.0
+  - repo: local
     hooks:
       - id: privata
-```
-
-Run `pre-commit autoupdate` to move `rev` to the newest release.
-
-For a less strict setup that only runs when requested:
-
-```yaml
-repos:
-  - repo: https://github.com/basnijholt/privata
-    rev: v0.8.0
-    hooks:
-      - id: privata-manual
-```
-
-```bash
-pre-commit run --hook-stage manual privata-manual --all-files
+        name: privata
+        entry: privata .
+        language: system
+        pass_filenames: false
+        always_run: true
 ```
 
 Full output can include multiple issue types (`--methods` adds the method section):
@@ -175,7 +183,7 @@ If your code dispatches that way, use `__all__`, a Tach interface entry, or `# p
 Privata intentionally ignores imports from its own `tests/`.
 If a symbol is only imported by its own test suite, Privata treats that symbol as private. Imports from another project's test suite keep the symbol public.
 
-**Exception — test helper modules in a test source root:** when `tach.toml` lists a directory such as `tests/` under `source_roots`, non-test files inside that root (e.g. `tests/something.py`) are scanned as ordinary modules. Imports from co-located test files *do* count as cross-module usage in this case, because those helper modules exist solely to serve the test suite. A symbol that at least one test file imports is treated as public; a symbol that no test file imports is still flagged as a private candidate.
+When `tach.toml` lists `tests` in `source_roots`, Privata checks ordinary helper modules there and top-level helper functions in test files. For example, `restore` in `tests/test_guard.py` is a private candidate unless another module in the same test root imports it. Functions beginning with `test`, pytest fixtures, hooks and module/function setup and teardown callbacks are exempt. Imports from these tests count only for helpers in their own test root.
 For methods, a test file that imports a helper module certifies every method name that file mentions. Attribution is per file rather than per receiver, so a helper a test never imports is still checked, while a helper it does import is credited generously.
 
 ## Development

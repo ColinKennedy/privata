@@ -13,28 +13,31 @@ You need:
 
 ## Installation
 
+The `privatable` distribution provides the `privata` command and import.
+Use a separate environment if you also use upstream Privata.
+
 === "uv tool"
 
     ```bash
-    uv tool install privata
+    uv tool install privatable
     ```
 
 === "pipx"
 
     ```bash
-    pipx install privata
+    pipx install privatable
     ```
 
 === "pip"
 
     ```bash
-    pip install privata
+    pip install privatable
     ```
 
 === "From source"
 
     ```bash
-    git clone https://github.com/basnijholt/privata.git
+    git clone --branch release https://github.com/ColinKennedy/privata.git
     cd privata
     uv sync --extra dev
     ```
@@ -53,21 +56,22 @@ The method check is opt-in; add `--methods` to include it.
 
 ## Pre-Commit
 
-Add Privata to another repository's `.pre-commit-config.yaml`:
+With `privata` on your PATH, use a local hook to run the installed fork.
 
 ```yaml
 repos:
-  - repo: https://github.com/basnijholt/privata
-    rev: v0.8.0
+  - repo: local
     hooks:
       - id: privata
+        name: privata
+        entry: privata .
+        language: system
+        pass_filenames: false
+        always_run: true
 ```
 
-Use `id: privata-manual` instead if you only want to run Privata on demand:
-
-```bash
-pre-commit run --hook-stage manual privata-manual --all-files
-```
+For manual use, add `stages: [manual]` to the hook and run
+`pre-commit run --hook-stage manual privata --all-files`.
 
 ## Source Roots
 

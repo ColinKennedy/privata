@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import argparse
+import sys
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from privata._privata import check_project
+from privata._privata import PrivataConfigError, check_project
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -34,6 +35,12 @@ def _build_parser() -> argparse.ArgumentParser:
             "every caller."
         ),
     )
+    parser.add_argument(
+        "--require-all", action="store_true", help="Require a literal __all__ list or tuple."
+    )
+    parser.add_argument(
+        "--no-reexports", action="store_true", help="Check re-exports and indirect imports."
+    )
     return parser
 
 
@@ -42,7 +49,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = _build_parser().parse_args(argv)
     # The scan runs in Rust; printing happens here so pytest's capsys (which
     # patches sys.stdout, not the OS file descriptor) can see CLI output.
-    text, exit_code = check_project(str(args.project_root), args.methods)
+    try:
+        text, exit_code = check_project(
+            args.project_root.resolve(), args.methods, args.require_all, args.no_reexports
+        )
+    except PrivataConfigError as error:
+        print(f"privata: {error}", file=sys.stderr)
+        return 2
     print(text, end="")
     return exit_code
 

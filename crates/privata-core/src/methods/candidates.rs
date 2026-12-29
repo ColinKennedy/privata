@@ -1,5 +1,8 @@
 //! Candidate eligibility and production-reference analysis.
 
+use crate::bindings::Modules;
+type PublicInterface = HashSet<(String, String)>;
+type MethodReferences = HashMap<String, HashSet<String>>;
 use std::collections::{HashMap, HashSet};
 
 use rayon::prelude::*;
@@ -67,13 +70,17 @@ fn safe_decorator_roots() -> HashSet<&'static str> {
 /// either as an attribute access or as a string literal (for `getattr` style
 /// lookups). `test_references` supplies extra names for helper modules that
 /// live in a test source root, mirroring the test-helper rule for symbols.
+#[must_use]
 pub fn collect_method_candidates(
-    modules: &HashMap<String, Module>,
-    public_interface: Option<&HashSet<(String, String)>>,
-    test_references: Option<&HashMap<String, HashSet<String>>>,
+    modules: &Modules,
+    public_interface: Option<&PublicInterface>,
+    test_references: Option<&MethodReferences>,
 ) -> Vec<Method> {
-    let empty_interface = HashSet::new();
-    let interface = public_interface.unwrap_or(&empty_interface);
+    let mut interface = public_interface.cloned().unwrap_or_default();
+    for m in modules.values() {
+        interface.extend(m.exports.iter().map(|s| (m.name.clone(), s.clone())));
+    }
+    interface.extend(crate::signatures::reachable(modules, &interface, false));
     let empty_refs = HashMap::new();
     let extra_references = test_references.unwrap_or(&empty_refs);
     let references = references_by_module(modules);
@@ -101,7 +108,7 @@ pub fn collect_method_candidates(
                     node,
                     class_node,
                     module,
-                    interface,
+                    &interface,
                     &decorator_aliases,
                     &base_names,
                 ) {
@@ -127,15 +134,13 @@ pub fn collect_method_candidates(
     candidates
 }
 
-fn references_by_module(modules: &HashMap<String, Module>) -> HashMap<String, HashSet<String>> {
+fn references_by_module(modules: &Modules) -> HashMap<String, HashSet<String>> {
     let pairs: Vec<(String, String)> = modules
         .par_iter()
         .flat_map_iter(|(module_name, module)| {
-            let names = module
-                .tree
-                .as_ref()
-                .map(|tree| crate::ast_utils::referenced_names(&tree.body))
-                .unwrap_or_default();
+            let names = module.tree.as_ref().map_or_else(HashSet::new, |tree| {
+                crate::ast_utils::referenced_names(&tree.body)
+            });
             names
                 .into_iter()
                 .map(move |name| (name, module_name.clone()))
@@ -155,7 +160,7 @@ fn references_by_module(modules: &HashMap<String, Module>) -> HashMap<String, Ha
 /// attribute, so the reference scan cannot see it. Renaming the base method
 /// would leave the override stranded under its old name, so a class that
 /// anything subclasses keeps its methods public.
-fn base_class_names(modules: &HashMap<String, Module>) -> HashSet<String> {
+fn base_class_names(modules: &Modules) -> HashSet<String> {
     struct BaseCollector {
         names: HashSet<String>,
     }
@@ -221,24 +226,26 @@ fn referenced_base_names(bases: &[Expr]) -> HashSet<String> {
     collector.names
 }
 
-#[allow(clippy::too_many_arguments)]
 fn class_method_candidates(
     module: &Module,
     line_index: &LineIndex,
     class_node: &StmtClassDef,
     class_lineno: u32,
-    references: &HashMap<String, HashSet<String>>,
+    references: &MethodReferences,
     test_references: &HashSet<String>,
     decorator_aliases: &HashMap<String, String>,
 ) -> Vec<Method> {
     let mut aliases = decorator_aliases.clone();
     let protected_methods = protected_method_nodes(&class_node.body);
     let attrs_fields = attrs_field_names(&class_node.body, decorator_aliases);
-    let public_methods = class_node
-        .body
-        .iter()
-        .filter(|node| matches!(node, Stmt::FunctionDef(f) if !f.name.id.starts_with('_')))
-        .count() as u32;
+    let public_methods = u32::try_from(
+        class_node
+            .body
+            .iter()
+            .filter(|node| matches!(node, Stmt::FunctionDef(f) if !f.name.id.starts_with('_')))
+            .count(),
+    )
+    .expect("class body fits in Ruff source offsets");
 
     let mut out = Vec::new();
     for (index, node) in class_node.body.iter().enumerate() {
@@ -297,7 +304,7 @@ fn protected_method_nodes(class_body: &[Stmt]) -> HashSet<usize> {
                     header.push(default);
                 }
             }
-            for param in params.kwonlyargs.iter() {
+            for param in &params.kwonlyargs {
                 if let Some(default) = &param.default {
                     header.push(default);
                 }
@@ -367,7 +374,7 @@ fn is_checkable_class(
     stmt: &Stmt,
     node: &StmtClassDef,
     module: &Module,
-    public_interface: &HashSet<(String, String)>,
+    public_interface: &PublicInterface,
     decorator_aliases: &HashMap<String, String>,
     base_class_names: &HashSet<String>,
 ) -> bool {
@@ -436,7 +443,7 @@ fn looks_up_attributes_dynamically(stmt: &Stmt) -> bool {
     visitor.found
 }
 
-fn is_string_literal(expr: &Expr) -> bool {
+const fn is_string_literal(expr: &Expr) -> bool {
     matches!(expr, Expr::StringLiteral(_))
 }
 
@@ -517,7 +524,7 @@ fn forwards_to_same_named_super_method(stmt: &Stmt, method_name: &str) -> bool {
         method_name: &'a str,
         found: bool,
     }
-    impl<'a, 'b> Visitor<'b> for SuperForward<'a> {
+    impl<'b> Visitor<'b> for SuperForward<'_> {
         fn visit_expr(&mut self, expr: &'b Expr) {
             if let Expr::Attribute(attr) = expr {
                 if attr.attr.id.as_str() == self.method_name {
@@ -593,7 +600,7 @@ fn decorator_aliases_before(
     aliases
 }
 
-fn stmt_start(stmt: &Stmt) -> ruff_text_size::TextSize {
+const fn stmt_start(stmt: &Stmt) -> ruff_text_size::TextSize {
     match stmt {
         Stmt::FunctionDef(s) => s.range.start(),
         Stmt::ClassDef(s) => s.range.start(),
@@ -627,11 +634,8 @@ fn update_aliases(aliases: &mut HashMap<String, String>, node: &Stmt) {
     match node {
         Stmt::Import(import) => {
             for alias in &import.names {
-                let local = alias
-                    .asname
-                    .as_ref()
-                    .map(|a| a.id.to_string())
-                    .unwrap_or_else(|| {
+                let local = alias.asname.as_ref().map_or_else(
+                    || {
                         alias
                             .name
                             .id
@@ -639,7 +643,9 @@ fn update_aliases(aliases: &mut HashMap<String, String>, node: &Stmt) {
                             .next()
                             .unwrap_or(alias.name.id.as_str())
                             .to_string()
-                    });
+                    },
+                    |a| a.id.to_string(),
+                );
                 let imported = if alias.asname.is_some() {
                     alias.name.id.to_string()
                 } else {
@@ -650,16 +656,15 @@ fn update_aliases(aliases: &mut HashMap<String, String>, node: &Stmt) {
         }
         Stmt::ImportFrom(import) => {
             let level = ".".repeat(import.level as usize);
-            let module_name = import.module.as_ref().map(|m| m.id.as_str()).unwrap_or("");
+            let module_name = import.module.as_ref().map_or("", |m| m.id.as_str());
             let source = format!("{level}{module_name}");
             for alias in &import.names {
                 if alias.name.id.as_str() == "*" {
                     let roots = safe_decorator_roots();
-                    let existing: Vec<String> = aliases.keys().cloned().collect();
-                    for name in existing
-                        .into_iter()
-                        .chain(roots.iter().map(|r| r.to_string()))
-                    {
+                    for (name, value) in aliases.iter_mut() {
+                        *value = format!("{LOCAL_DECORATOR_PREFIX}{NAMESPACE_SEPARATOR}{name}");
+                    }
+                    for name in roots.iter().map(std::string::ToString::to_string) {
                         aliases.insert(
                             name.clone(),
                             format!("{LOCAL_DECORATOR_PREFIX}{NAMESPACE_SEPARATOR}{name}"),
@@ -669,8 +674,7 @@ fn update_aliases(aliases: &mut HashMap<String, String>, node: &Stmt) {
                     let local = alias
                         .asname
                         .as_ref()
-                        .map(|a| a.id.to_string())
-                        .unwrap_or_else(|| alias.name.id.to_string());
+                        .map_or_else(|| alias.name.id.to_string(), |a| a.id.to_string());
                     aliases.insert(
                         local,
                         format!("{source}{NAMESPACE_SEPARATOR}{}", alias.name.id),
@@ -704,11 +708,8 @@ impl<'a> Visitor<'a> for BoundNames {
             }
             Stmt::Import(import) => {
                 for alias in &import.names {
-                    let local = alias
-                        .asname
-                        .as_ref()
-                        .map(|a| a.id.to_string())
-                        .unwrap_or_else(|| {
+                    let local = alias.asname.as_ref().map_or_else(
+                        || {
                             alias
                                 .name
                                 .id
@@ -716,7 +717,9 @@ impl<'a> Visitor<'a> for BoundNames {
                                 .next()
                                 .unwrap_or(alias.name.id.as_str())
                                 .to_string()
-                        });
+                        },
+                        |a| a.id.to_string(),
+                    );
                     self.names.insert(local);
                 }
             }
@@ -727,8 +730,7 @@ impl<'a> Visitor<'a> for BoundNames {
                             alias
                                 .asname
                                 .as_ref()
-                                .map(|a| a.id.to_string())
-                                .unwrap_or_else(|| alias.name.id.to_string()),
+                                .map_or_else(|| alias.name.id.to_string(), |a| a.id.to_string()),
                         );
                     }
                 }
@@ -853,7 +855,7 @@ mod tests {
         std::fs::write(&path, contents).unwrap();
     }
 
-    fn method_names(modules: &HashMap<String, Module>) -> HashSet<(String, String)> {
+    fn method_names(modules: &Modules) -> HashSet<(String, String)> {
         collect_method_candidates(modules, None, None)
             .into_iter()
             .map(|m| (m.class_name, m.name))

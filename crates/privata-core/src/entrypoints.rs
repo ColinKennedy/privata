@@ -15,6 +15,7 @@ static UVICORN_RE: LazyLock<Regex> = LazyLock::new(|| {
 });
 
 /// Return symbols made public by external entrypoint declarations.
+#[must_use]
 pub fn collect_external_entrypoints(project_root: &Path) -> HashSet<(String, String)> {
     let mut pairs = load_pyproject_entrypoints(project_root);
     pairs.extend(load_shell_uvicorn_entrypoints(project_root));
@@ -65,7 +66,7 @@ fn entrypoint_shell_files(project_root: &Path) -> Vec<PathBuf> {
             let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
                 continue;
             };
-            if name.ends_with(".sh") || name.starts_with("Dockerfile") {
+            if path.extension().is_some_and(|ext| ext == "sh") || name.starts_with("Dockerfile") {
                 files.insert(path);
             }
         }
@@ -102,7 +103,23 @@ fn load_shell_uvicorn_entrypoints(project_root: &Path) -> HashSet<(String, Strin
 }
 
 /// Return symbols exposed by Tach interfaces.
+#[must_use]
 pub fn load_tach_interface_exports(project_root: &Path) -> HashSet<(String, String)> {
+    literal_interfaces(project_root)
+        .into_iter()
+        .filter_map(|(module, name)| {
+            if name.is_empty() {
+                return None;
+            }
+            Some(if let Some((parent, symbol)) = name.rsplit_once('.') {
+                (format!("{module}.{parent}"), symbol.to_owned())
+            } else {
+                (module, name)
+            })
+        })
+        .collect()
+}
+pub(crate) fn literal_interfaces(project_root: &Path) -> HashSet<(String, String)> {
     let tach_path = project_root.join("tach.toml");
     let Ok(text) = std::fs::read_to_string(&tach_path) else {
         return HashSet::new();
@@ -129,8 +146,15 @@ pub fn load_tach_interface_exports(project_root: &Path) -> HashSet<(String, Stri
             let Some(module_name) = module_name.as_str() else {
                 continue;
             };
+            if !crate::config::identifier(module_name) {
+                continue;
+            }
+            pairs.insert((module_name.into(), String::new()));
             for symbol_name in exposed_names {
-                if let Some(symbol_name) = symbol_name.as_str() {
+                if let Some(symbol_name) = symbol_name
+                    .as_str()
+                    .filter(|s| crate::config::identifier(s))
+                {
                     pairs.insert((module_name.to_string(), symbol_name.to_string()));
                 }
             }

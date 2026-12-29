@@ -56,6 +56,7 @@ pub fn dotted_name(expr: &Expr) -> Option<String> {
 }
 
 /// Convert a byte offset to a 1-indexed line number.
+#[must_use]
 pub fn lineno_at(index: &LineIndex, offset: TextSize) -> u32 {
     u32::try_from(index.line_index(offset).get()).unwrap_or(u32::MAX)
 }

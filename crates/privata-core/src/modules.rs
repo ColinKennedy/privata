@@ -4,17 +4,17 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use rayon::prelude::*;
-use ruff_python_ast::{Expr, ModModule, Stmt, StmtClassDef, StmtFunctionDef};
+use ruff_python_ast::{Expr, Stmt, StmtClassDef, StmtFunctionDef};
 use ruff_source_file::LineIndex;
 
-use crate::ast_utils::{dotted_name, lineno_at, names_from_target, string_literal_set};
+use crate::ast_utils::{dotted_name, lineno_at, names_from_target};
 use crate::models::{
     Module, ModuleCollision, Symbol, SymbolCandidate, SymbolKind, UnparsableModule,
     NAMESPACE_SEPARATOR,
 };
 use crate::source_roots::{
-    is_in_ignored_directory, is_nested_test_file, is_test_module_filename, should_skip_source_file,
-    walk_python_files,
+    is_in_ignored_directory, is_nested_test_file, is_test_module_filename, is_test_source_root,
+    should_skip_source_file, walk_python_files,
 };
 
 const ROUTE_DECORATORS: &[&str] = &[
@@ -82,12 +82,88 @@ fn ignored_lines(source: &str) -> HashSet<u32> {
         .lines()
         .enumerate()
         .filter(|(_, line)| line.contains("# privata: ignore"))
-        .map(|(i, _)| (i + 1) as u32)
+        .map(|(i, _)| u32::try_from(i + 1).expect("line fits in Ruff source offsets"))
         .collect()
+}
+
+fn visit_symbols(
+    body: &[Stmt],
+    line_index: &LineIndex,
+    test_root: bool,
+    mut add: impl FnMut(SymbolCandidate),
+) {
+    let mut pydantic_model_names = HashSet::new();
+    for node in body {
+        match node {
+            Stmt::FunctionDef(f) => {
+                if is_framework_callback(f)
+                    || is_pytest_fixture(f)
+                    || (test_root && f.name.id.starts_with("test"))
+                {
+                    continue;
+                }
+                add(SymbolCandidate {
+                    name: f.name.id.to_string(),
+                    kind: SymbolKind::Function,
+                    lineno: lineno_at(line_index, f.name.range.start()),
+                });
+            }
+            Stmt::ClassDef(c) => {
+                if is_pydantic_model(c, &pydantic_model_names) {
+                    pydantic_model_names.insert(c.name.id.to_string());
+                    continue;
+                }
+                add(SymbolCandidate {
+                    name: c.name.id.to_string(),
+                    kind: SymbolKind::Class,
+                    lineno: lineno_at(line_index, c.name.range.start()),
+                });
+            }
+            Stmt::Assign(a) => {
+                if is_framework_constructor_call(&a.value) {
+                    continue;
+                }
+                for target in &a.targets {
+                    for name in names_from_target(target) {
+                        add(SymbolCandidate {
+                            name,
+                            kind: SymbolKind::Variable,
+                            lineno: lineno_at(line_index, a.range.start()),
+                        });
+                    }
+                }
+            }
+            Stmt::AnnAssign(a) => {
+                if let Some(value) = &a.value {
+                    if is_framework_constructor_call(value) {
+                        continue;
+                    }
+                }
+                for name in names_from_target(&a.target) {
+                    add(SymbolCandidate {
+                        name,
+                        kind: SymbolKind::Variable,
+                        lineno: lineno_at(line_index, a.range.start()),
+                    });
+                }
+            }
+            Stmt::TypeAlias(t) => {
+                for name in names_from_target(&t.name) {
+                    add(SymbolCandidate {
+                        name,
+                        kind: SymbolKind::Variable,
+                        lineno: lineno_at(line_index, t.range.start()),
+                    });
+                }
+            }
+            _ => {}
+        }
+    }
 }
 
 /// Parse every production `.py` under source roots and collect top-level
 /// public definitions.
+#[must_use]
 pub fn collect_modules(source_roots: &[PathBuf]) -> HashMap<String, Module> {
     collect_modules_with_errors(source_roots).0
 }
@@ -112,11 +188,20 @@ enum ParsedFile {
 ///
 /// Returns `None` when the file's path does not resolve to a module name
 /// (mirrors the `continue` in the original sequential scan).
-fn parse_module_file(py_file: PathBuf, source_root: &Path) -> Option<ParsedFile> {
+fn parse_module_file(py_file: PathBuf, source_root: &Path, strict: bool) -> Option<ParsedFile> {
     let mod_name = module_name_from_path(&py_file, source_root)?;
 
-    let source = std::fs::read_to_string(&py_file)
-        .unwrap_or_else(|err| panic!("failed to read {}: {err}", py_file.display()));
+    let source = match std::fs::read_to_string(&py_file) {
+        Ok(source) => source,
+        Err(error) => {
+            return Some(ParsedFile::Unparsable(UnparsableModule {
+                module: mod_name,
+                path: py_file,
+                lineno: 1,
+                message: format!("failed to read source: {error}"),
+            }))
+        }
+    };
 
     match ruff_python_parser::parse_module(&source) {
         Err(error) => {
@@ -131,9 +216,8 @@ fn parse_module_file(py_file: PathBuf, source_root: &Path) -> Option<ParsedFile>
         Ok(parsed) => {
             let tree = parsed.into_syntax();
             let line_index = LineIndex::from_source_text(&source);
-            let explicit_exports = extract_all(&tree);
+            let explicit_exports = crate::declaration::declaration(&tree, strict).names;
             let framework_related_names = collect_framework_related_names(&tree.body);
-            let mut pydantic_model_names: HashSet<String> = HashSet::new();
             let file_ignored_lines = ignored_lines(&source);
             let is_package_init =
                 py_file.file_name().and_then(|n| n.to_str()) == Some("__init__.py");
@@ -141,115 +225,53 @@ fn parse_module_file(py_file: PathBuf, source_root: &Path) -> Option<ParsedFile>
             let mut symbols = Vec::new();
             let mut private_symbols = Vec::new();
 
-            for node in &tree.body {
-                match node {
-                    Stmt::FunctionDef(f) => {
-                        if is_framework_callback(f) || is_pytest_fixture(f) {
-                            continue;
-                        }
-                        maybe_add(
-                            &mut symbols,
-                            &mut private_symbols,
-                            &mod_name,
-                            &py_file,
-                            SymbolCandidate {
-                                name: f.name.id.to_string(),
-                                kind: SymbolKind::Function,
-                                lineno: lineno_at(&line_index, f.name.range.start()),
-                            },
-                            explicit_exports.as_ref(),
-                            &framework_related_names,
-                            &file_ignored_lines,
-                        );
+            let explicit = if strict && !is_package_init {
+                None
+            } else {
+                explicit_exports.as_ref()
+            };
+            let add = |candidate: SymbolCandidate| {
+                let name = candidate.name;
+                if name.starts_with('_') {
+                    if is_private_symbol_name(&name) {
+                        private_symbols.push(Symbol {
+                            name,
+                            kind: candidate.kind,
+                            lineno: candidate.lineno,
+                            module: mod_name.clone(),
+                            path: py_file.clone(),
+                        });
                     }
-                    Stmt::ClassDef(c) => {
-                        if is_pydantic_model(c, &pydantic_model_names) {
-                            pydantic_model_names.insert(c.name.id.to_string());
-                            continue;
-                        }
-                        maybe_add(
-                            &mut symbols,
-                            &mut private_symbols,
-                            &mod_name,
-                            &py_file,
-                            SymbolCandidate {
-                                name: c.name.id.to_string(),
-                                kind: SymbolKind::Class,
-                                lineno: lineno_at(&line_index, c.name.range.start()),
-                            },
-                            explicit_exports.as_ref(),
-                            &framework_related_names,
-                            &file_ignored_lines,
-                        );
-                    }
-                    Stmt::Assign(a) => {
-                        if is_framework_constructor_call(&a.value) {
-                            continue;
-                        }
-                        for target in &a.targets {
-                            for name in names_from_target(target) {
-                                maybe_add(
-                                    &mut symbols,
-                                    &mut private_symbols,
-                                    &mod_name,
-                                    &py_file,
-                                    SymbolCandidate {
-                                        name,
-                                        kind: SymbolKind::Variable,
-                                        lineno: lineno_at(&line_index, a.range.start()),
-                                    },
-                                    explicit_exports.as_ref(),
-                                    &framework_related_names,
-                                    &file_ignored_lines,
-                                );
-                            }
-                        }
-                    }
-                    Stmt::AnnAssign(a) => {
-                        if let Some(value) = &a.value {
-                            if is_framework_constructor_call(value) {
-                                continue;
-                            }
-                        }
-                        for name in names_from_target(&a.target) {
-                            maybe_add(
-                                &mut symbols,
-                                &mut private_symbols,
-                                &mod_name,
-                                &py_file,
-                                SymbolCandidate {
-                                    name,
-                                    kind: SymbolKind::Variable,
-                                    lineno: lineno_at(&line_index, a.range.start()),
-                                },
-                                explicit_exports.as_ref(),
-                                &framework_related_names,
-                                &file_ignored_lines,
-                            );
-                        }
-                    }
-                    Stmt::TypeAlias(t) => {
-                        for name in names_from_target(&t.name) {
-                            maybe_add(
-                                &mut symbols,
-                                &mut private_symbols,
-                                &mod_name,
-                                &py_file,
-                                SymbolCandidate {
-                                    name,
-                                    kind: SymbolKind::Variable,
-                                    lineno: lineno_at(&line_index, t.range.start()),
-                                },
-                                explicit_exports.as_ref(),
-                                &framework_related_names,
-                                &file_ignored_lines,
-                            );
-                        }
-                    }
-                    _ => {}
+                    return;
                 }
-            }
-
+                if ALLOWED_PUBLIC_NAMES.contains(&name.as_str()) || is_pytest_hook_name(&name) {
+                    return;
+                }
+                if let Some(exports) = explicit {
+                    if exports.contains(&name) {
+                        return;
+                    }
+                }
+                if framework_related_names.contains(&name) {
+                    return;
+                }
+                if file_ignored_lines.contains(&candidate.lineno) {
+                    return;
+                }
+                symbols.push(Symbol {
+                    name,
+                    kind: candidate.kind,
+                    lineno: candidate.lineno,
+                    module: mod_name.clone(),
+                    path: py_file.clone(),
+                });
+            };
+            visit_symbols(
+                &tree.body,
+                &line_index,
+                is_test_source_root(source_root),
+                add,
+            );
             let mut module = Module::new(
                 mod_name.clone(),
                 py_file,
@@ -274,6 +296,7 @@ fn parse_module_file(py_file: PathBuf, source_root: &Path) -> Option<ParsedFile>
 /// then folded into the result maps in the same sorted, first-file-wins
 /// order `walk_python_files` has always produced, so output stays
 /// deterministic regardless of which thread finished first.
+#[must_use]
 pub fn collect_modules_with_errors(
     source_roots: &[PathBuf],
 ) -> (HashMap<String, Module>, Vec<UnparsableModule>) {
@@ -285,7 +308,7 @@ pub fn collect_modules_with_errors(
 
         let parsed: Vec<ParsedFile> = files
             .into_par_iter()
-            .filter_map(|py_file| parse_module_file(py_file, source_root))
+            .filter_map(|py_file| parse_module_file(py_file, source_root, false))
             .collect();
 
         for outcome in parsed {
@@ -310,6 +333,7 @@ pub fn collect_modules_with_errors(
 /// `tests/utils.py`, or `pkg.py` next to `pkg/__init__.py`) are ambiguous at
 /// import time, and only one of them can be scanned. Files are not parsed
 /// here: a file with broken syntax still occupies its module name.
+#[must_use]
 pub fn collect_module_collisions(source_roots: &[PathBuf]) -> Vec<ModuleCollision> {
     let mut paths_by_name: HashMap<String, HashSet<PathBuf>> = HashMap::new();
     for source_root in source_roots {
@@ -358,7 +382,9 @@ fn finish_collisions(paths_by_name: HashMap<String, HashSet<PathBuf>>) -> Vec<Mo
 /// This is the fused form of calling [`collect_modules_with_errors`] and
 /// [`collect_module_collisions`] separately over the same `source_roots`: both
 /// would otherwise re-walk and re-filter an identical file list.
+#[must_use]
 pub fn collect_modules_collisions_and_errors(
+    strict: bool,
     source_roots: &[PathBuf],
 ) -> (
     HashMap<String, Module>,
@@ -375,7 +401,7 @@ pub fn collect_modules_collisions_and_errors(
 
         let parsed: Vec<ParsedFile> = files
             .into_par_iter()
-            .filter_map(|py_file| parse_module_file(py_file, source_root))
+            .filter_map(|py_file| parse_module_file(py_file, source_root, strict))
             .collect();
 
         for outcome in parsed {
@@ -391,7 +417,7 @@ pub fn collect_modules_collisions_and_errors(
     (modules, unparsable, finish_collisions(paths_by_name))
 }
 
-/// Parse test files for use as import consumers only.
+/// Parse test files for imports and collect helper functions in test roots.
 ///
 /// `test_source_roots` are roots that are themselves test directories, so
 /// every file matching a test-file naming convention counts.
@@ -399,6 +425,7 @@ pub fn collect_modules_collisions_and_errors(
 /// already discards their test-shaped files via `should_skip_source_file`,
 /// which otherwise leaves them neither scanned as modules nor counted as
 /// consumers of anything they import.
+#[must_use]
 pub fn collect_test_consumers(
     test_source_roots: &[PathBuf],
     nested_test_roots: &[PathBuf],
@@ -442,6 +469,24 @@ fn extend_test_consumers(
 }
 
 fn build_test_consumer(py_file: PathBuf, source_root: &Path) -> Option<(String, Module)> {
+    if is_test_source_root(source_root) {
+        let ParsedFile::Module(name, mut module) = parse_module_file(py_file, source_root, false)?
+        else {
+            return None;
+        };
+        module.symbols.retain(|s| {
+            s.kind == SymbolKind::Function
+                && !matches!(
+                    s.name.as_str(),
+                    "setup_module"
+                        | "teardown_module"
+                        | "setup_function"
+                        | "teardown_function"
+                        | "load_tests"
+                )
+        });
+        return Some((name, module));
+    }
     let rel = py_file.strip_prefix(source_root).unwrap_or(&py_file);
     let mut parts: Vec<String> = rel
         .iter()
@@ -463,21 +508,6 @@ fn build_test_consumer(py_file: PathBuf, source_root: &Path) -> Option<(String, 
     module.tree = Some(tree);
     module.line_index = Some(line_index);
     Some((mod_name, module))
-}
-
-fn extract_all(tree: &ModModule) -> Option<HashSet<String>> {
-    for node in &tree.body {
-        if let Stmt::Assign(assign) = node {
-            for target in &assign.targets {
-                if let Expr::Name(name) = target {
-                    if name.id.as_str() == "__all__" {
-                        return string_literal_set(&assign.value);
-                    }
-                }
-            }
-        }
-    }
-    None
 }
 
 fn decorator_attr_name(decorator: &Expr) -> Option<String> {
@@ -577,7 +607,7 @@ fn framework_callback_names(node: &StmtFunctionDef) -> HashSet<String> {
             expressions.push(default);
         }
     }
-    for param in params.kwonlyargs.iter() {
+    for param in &params.kwonlyargs {
         if let Some(default) = &param.default {
             expressions.push(default);
         }
@@ -628,7 +658,7 @@ fn is_pydantic_model(node: &StmtClassDef, known_models: &HashSet<String>) -> boo
     let Some(arguments) = &node.arguments else {
         return false;
     };
-    for base in arguments.args.iter() {
+    for base in &arguments.args {
         let Some(base_name) = dotted_name(base) else {
             continue;
         };
@@ -657,53 +687,6 @@ fn is_framework_constructor_call(expr: &Expr) -> bool {
 
 fn is_private_symbol_name(name: &str) -> bool {
     name.starts_with('_') && !(name.starts_with("__") && name.ends_with("__"))
-}
-
-#[allow(clippy::too_many_arguments)]
-fn maybe_add(
-    symbols: &mut Vec<Symbol>,
-    private_symbols: &mut Vec<Symbol>,
-    module_name: &str,
-    module_path: &Path,
-    candidate: SymbolCandidate,
-    explicit_exports: Option<&HashSet<String>>,
-    ignored_names: &HashSet<String>,
-    file_ignored_lines: &HashSet<u32>,
-) {
-    let name = candidate.name;
-    if name.starts_with('_') {
-        if is_private_symbol_name(&name) {
-            private_symbols.push(Symbol {
-                name,
-                kind: candidate.kind,
-                lineno: candidate.lineno,
-                module: module_name.to_string(),
-                path: module_path.to_path_buf(),
-            });
-        }
-        return;
-    }
-    if ALLOWED_PUBLIC_NAMES.contains(&name.as_str()) || is_pytest_hook_name(&name) {
-        return;
-    }
-    if let Some(exports) = explicit_exports {
-        if exports.contains(&name) {
-            return;
-        }
-    }
-    if ignored_names.contains(&name) {
-        return;
-    }
-    if file_ignored_lines.contains(&candidate.lineno) {
-        return;
-    }
-    symbols.push(Symbol {
-        name,
-        kind: candidate.kind,
-        lineno: candidate.lineno,
-        module: module_name.to_string(),
-        path: module_path.to_path_buf(),
-    });
 }
 
 #[cfg(test)]
@@ -759,7 +742,7 @@ mod tests {
             "def helper() -> int:\n    return 1\n\n\nclass Widget:\n    pass\n\n\nVALUE = 1\n\ntype Alias = int\n",
         );
         let (modules, unparsable) = collect_modules_with_errors(&[tmp.path().join("src")]);
-        assert!(unparsable.is_empty());
+        assert_eq!(unparsable, []);
         let module = &modules["pkg.mod"];
         assert!(has_symbol(module, "helper"));
         assert!(has_symbol(module, "Widget"));
@@ -928,7 +911,7 @@ mod tests {
         assert_eq!(unparsable.len(), 1);
         assert_eq!(unparsable[0].module, "pkg.broken");
         assert_eq!(unparsable[0].lineno, 1);
-        assert!(!unparsable[0].message.is_empty());
+        assert_ne!(unparsable[0].message, "");
     }
 
     #[test]

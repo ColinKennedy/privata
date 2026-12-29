@@ -1,5 +1,6 @@
 //! Import analysis for public symbols and private modules.
 
+use crate::bindings::Modules;
 use std::collections::{HashMap, HashSet};
 
 use rayon::prelude::*;
@@ -82,7 +83,7 @@ struct ImportAliasPass<'a> {
     used: HashSet<(String, String)>,
 }
 
-impl<'a, 'b> Visitor<'b> for ImportAliasPass<'a> {
+impl<'b> Visitor<'b> for ImportAliasPass<'_> {
     fn visit_stmt(&mut self, stmt: &'b Stmt) {
         match stmt {
             Stmt::Import(import) => {
@@ -118,8 +119,7 @@ impl<'a, 'b> Visitor<'b> for ImportAliasPass<'a> {
                             let local = alias
                                 .asname
                                 .as_ref()
-                                .map(|a| a.id.to_string())
-                                .unwrap_or_else(|| sym.to_string());
+                                .map_or_else(|| sym.to_string(), |a| a.id.to_string());
                             self.import_aliases.insert(local, submodule);
                             continue;
                         }
@@ -146,7 +146,7 @@ struct AttributeUsagePass<'a> {
     used: HashSet<(String, String)>,
 }
 
-impl<'a, 'b> Visitor<'b> for AttributeUsagePass<'a> {
+impl<'b> Visitor<'b> for AttributeUsagePass<'_> {
     fn visit_expr(&mut self, expr: &'b Expr) {
         if let Expr::Attribute(attr) = expr {
             let attr_name = attr.attr.id.to_string();
@@ -179,8 +179,8 @@ impl<'a, 'b> Visitor<'b> for AttributeUsagePass<'a> {
 ///
 /// Imports are scanned in `consumers`, which defaults to `modules` themselves.
 pub fn find_cross_imports(
-    modules: &HashMap<String, Module>,
-    consumers: Option<&HashMap<String, Module>>,
+    modules: &Modules,
+    consumers: Option<&Modules>,
 ) -> HashSet<(String, String)> {
     let known: HashSet<String> = modules.keys().cloned().collect();
     let defined: HashMap<String, HashSet<String>> = modules
@@ -255,16 +255,14 @@ struct PrivateModuleImportPass<'a> {
     findings: HashSet<(String, u32)>,
 }
 
-impl<'a, 'b> Visitor<'b> for PrivateModuleImportPass<'a> {
+impl<'b> Visitor<'b> for PrivateModuleImportPass<'_> {
     fn visit_stmt(&mut self, stmt: &'b Stmt) {
         let index = self.consumer.line_index.as_ref();
         match stmt {
             Stmt::Import(import) => {
                 for alias in &import.names {
                     if self.private_modules.contains(alias.name.id.as_str()) {
-                        let lineno = index
-                            .map(|i| lineno_at(i, alias.range.start()))
-                            .unwrap_or(0);
+                        let lineno = index.map_or(0, |i| lineno_at(i, alias.range.start()));
                         self.findings.insert((alias.name.id.to_string(), lineno));
                     }
                 }
@@ -275,9 +273,7 @@ impl<'a, 'b> Visitor<'b> for PrivateModuleImportPass<'a> {
                     resolve_import_source(&self.consumer.package_parts, import.level, module_attr)
                 {
                     if self.private_modules.contains(&source) {
-                        let lineno = index
-                            .map(|i| lineno_at(i, import.range.start()))
-                            .unwrap_or(0);
+                        let lineno = index.map_or(0, |i| lineno_at(i, import.range.start()));
                         self.findings.insert((source.clone(), lineno));
                     }
                     for alias in &import.names {
@@ -286,9 +282,7 @@ impl<'a, 'b> Visitor<'b> for PrivateModuleImportPass<'a> {
                         }
                         let submodule = format!("{source}{NAMESPACE_SEPARATOR}{}", alias.name.id);
                         if self.private_modules.contains(&submodule) {
-                            let lineno = index
-                                .map(|i| lineno_at(i, alias.range.start()))
-                                .unwrap_or(0);
+                            let lineno = index.map_or(0, |i| lineno_at(i, alias.range.start()));
                             self.findings.insert((submodule, lineno));
                         }
                     }
@@ -301,9 +295,8 @@ impl<'a, 'b> Visitor<'b> for PrivateModuleImportPass<'a> {
 }
 
 /// Return private modules imported from outside their package subtree.
-pub fn collect_private_module_imports(
-    modules: &HashMap<String, Module>,
-) -> Vec<PrivateModuleImport> {
+#[must_use]
+pub fn collect_private_module_imports(modules: &Modules) -> Vec<PrivateModuleImport> {
     let private_modules: HashSet<String> = modules
         .keys()
         .filter(|name| is_private_module_name(name))
@@ -371,7 +364,7 @@ struct PrivateSymbolImportPass<'a> {
     findings: HashSet<(String, String, u32)>,
 }
 
-impl<'a, 'b> Visitor<'b> for PrivateSymbolImportPass<'a> {
+impl<'b> Visitor<'b> for PrivateSymbolImportPass<'_> {
     fn visit_stmt(&mut self, stmt: &'b Stmt) {
         if let Stmt::ImportFrom(import) = stmt {
             let module_attr = import.module.as_ref().map(|m| m.id.as_str());
@@ -388,8 +381,7 @@ impl<'a, 'b> Visitor<'b> for PrivateSymbolImportPass<'a> {
                             .consumer
                             .line_index
                             .as_ref()
-                            .map(|i| lineno_at(i, alias.range.start()))
-                            .unwrap_or(0);
+                            .map_or(0, |i| lineno_at(i, alias.range.start()));
                         if self.consumer.ignored_lines.contains(&lineno) {
                             continue;
                         }
@@ -404,8 +396,13 @@ impl<'a, 'b> Visitor<'b> for PrivateSymbolImportPass<'a> {
 }
 
 /// Return private top-level symbols imported from another production module.
-pub fn collect_private_symbol_imports(
-    modules: &HashMap<String, Module>,
+#[must_use]
+pub fn collect_private_symbol_imports(modules: &Modules) -> Vec<PrivateSymbolImport> {
+    private_accesses(modules, &crate::interfaces::Interfaces::new(modules))
+}
+pub(crate) fn private_accesses(
+    modules: &Modules,
+    interfaces: &crate::interfaces::Interfaces,
 ) -> Vec<PrivateSymbolImport> {
     let private_symbols: HashMap<String, HashMap<String, &Symbol>> = modules
         .iter()
@@ -433,6 +430,17 @@ pub fn collect_private_symbol_imports(
             };
             walk_body(&mut pass, &tree.body);
 
+            if !private_symbols.is_empty() {
+                pass.findings.extend(
+                    crate::reads::reads(consumer, interfaces, true)
+                        .into_iter()
+                        .filter(|(module, name, _)| {
+                            private_symbols
+                                .get(module)
+                                .is_some_and(|symbols| symbols.contains_key(name))
+                        }),
+                );
+            }
             let mut local = Vec::new();
             for (source, name, lineno) in pass.findings {
                 if source == consumer.name {
@@ -536,7 +544,7 @@ mod tests {
             "from ._internal import helper\n\nVALUE = helper()\n",
         );
         let modules = modules_for(&tmp);
-        assert!(collect_private_module_imports(&modules).is_empty());
+        assert_eq!(collect_private_module_imports(&modules), []);
     }
 
     #[test]
@@ -585,7 +593,7 @@ mod tests {
             "from .producer import _PrivateService\n\nclass _PrivateService:\n    pass\n",
         );
         let modules = modules_for(&tmp);
-        assert!(collect_private_symbol_imports(&modules).is_empty());
+        assert_eq!(collect_private_symbol_imports(&modules), []);
     }
 
     #[test]

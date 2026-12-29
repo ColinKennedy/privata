@@ -74,6 +74,7 @@ fn load_tach_source_roots(project_root: &Path) -> Vec<PathBuf> {
 /// These are the roots findings are reported for. Use
 /// [`privata_search_paths`] to widen what gets *searched* (e.g. for
 /// cross-references) without widening what gets *reported*.
+#[must_use]
 pub fn source_roots(project_root: &Path) -> Vec<PathBuf> {
     let tach_roots = load_tach_source_roots(project_root);
     if !tach_roots.is_empty() {
@@ -95,6 +96,7 @@ pub fn source_roots(project_root: &Path) -> Vec<PathBuf> {
 /// `privata_search_paths = ["python"]` searches all of `python/` so
 /// cross-package usage resolves correctly, while only reporting issues found
 /// under `python/pkg`.
+#[must_use]
 pub fn privata_search_paths(project_root: &Path) -> Vec<PathBuf> {
     read_tach_toml_paths(project_root, "privata_search_paths")
 }
@@ -120,6 +122,7 @@ fn dedup_nested_roots(mut roots: Vec<PathBuf>) -> Vec<PathBuf> {
 /// Resolve every root that should be searched: `source_roots` plus
 /// `privata_search_paths`, with nested roots collapsed to their outermost
 /// ancestor.
+#[must_use]
 pub fn all_search_roots(project_root: &Path) -> Vec<PathBuf> {
     let mut roots = source_roots(project_root);
     roots.extend(privata_search_paths(project_root));
@@ -127,6 +130,7 @@ pub fn all_search_roots(project_root: &Path) -> Vec<PathBuf> {
 }
 
 /// Return whether a Python file should be ignored as non-production source.
+#[must_use]
 pub fn should_skip_source_file(py_file: &Path, source_root: &Path) -> bool {
     is_test_module_filename(file_name(py_file)) || is_in_ignored_directory(py_file, source_root)
 }
@@ -143,6 +147,7 @@ fn relative_dir_parts<'a>(py_file: &'a Path, source_root: &Path) -> Vec<&'a str>
 }
 
 /// Return whether a file sits inside an ignored or hidden directory.
+#[must_use]
 pub fn is_in_ignored_directory(py_file: &Path, source_root: &Path) -> bool {
     relative_dir_parts(py_file, source_root)
         .into_iter()
@@ -167,6 +172,7 @@ pub fn is_test_source_root(source_root: &Path) -> bool {
 /// directories) are excluded: they are not test code, and some of them (a
 /// `.venv`, say) can contain unrelated third-party files that happen to
 /// match the test naming convention.
+#[must_use]
 pub fn is_nested_test_file(py_file: &Path, source_root: &Path) -> bool {
     let dir_parts = relative_dir_parts(py_file, source_root);
     let other_ignored = dir_parts.iter().any(|part| {
@@ -276,7 +282,7 @@ mod tests {
     #[test]
     fn privata_search_paths_are_empty_by_default() {
         let tmp = TempDir::new().unwrap();
-        assert!(privata_search_paths(tmp.path()).is_empty());
+        assert_eq!(privata_search_paths(tmp.path()), Vec::<PathBuf>::new());
     }
 
     #[test]

@@ -20,9 +20,9 @@ pub enum SymbolKind {
 impl fmt::Display for SymbolKind {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let s = match self {
-            SymbolKind::Function => "function",
-            SymbolKind::Class => "class",
-            SymbolKind::Variable => "variable",
+            Self::Function => "function",
+            Self::Class => "class",
+            Self::Variable => "variable",
         };
         f.write_str(s)
     }
@@ -56,6 +56,7 @@ pub struct Method {
 }
 
 /// A parsed Python module with its top-level symbols.
+#[derive(Clone)]
 pub struct Module {
     pub name: String,
     pub path: PathBuf,
@@ -69,8 +70,9 @@ pub struct Module {
 }
 
 impl Module {
+    #[must_use]
     pub fn new(name: String, path: PathBuf, package_parts: Vec<String>) -> Self {
-        Module {
+        Self {
             name,
             path,
             package_parts,
@@ -124,6 +126,8 @@ pub struct PrivateSymbolImport {
 /// The kind of mismatch between a literal `__all__` and public module bindings.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ExportIssueKind {
+    MissingAll,
+    NonLiteralAll,
     /// `__all__` names something that is not bound in the module.
     Unknown,
     /// `__all__` names a private binding.
@@ -135,9 +139,11 @@ pub enum ExportIssueKind {
 impl fmt::Display for ExportIssueKind {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let s = match self {
-            ExportIssueKind::Unknown => "unknown",
-            ExportIssueKind::Private => "private",
-            ExportIssueKind::Missing => "missing",
+            Self::Unknown => "unknown",
+            Self::MissingAll => "missing_all",
+            Self::NonLiteralAll => "non_literal_all",
+            Self::Private => "private",
+            Self::Missing => "missing",
         };
         f.write_str(s)
     }

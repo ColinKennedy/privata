@@ -4,7 +4,6 @@ on:
   push:
     branches: [main]
   pull_request:
-    branches: [main]
 
 jobs:
   rust-test:
@@ -12,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        os: [ubuntu-latest, windows-latest]
     steps:
       - uses: actions/checkout@v6
 
@@ -22,14 +21,16 @@ jobs:
       - uses: Swatinem/rust-cache@v2
 
       - name: Run cargo tests
-        run: cargo test --workspace
+        run: cargo test --workspace --all-features --locked
 
   python-test:
-    runs-on: ${{ matrix.os }}
+    name: python-test (ubuntu-latest, ${{ matrix.python-version }})
+    runs-on: ubuntu-latest
+    env:
+      UV_PYTHON: ${{ matrix.python-version }}
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
         python-version: ["3.10", "3.11", "3.12", "3.13", "3.14"]
 
     steps:
@@ -54,6 +55,36 @@ jobs:
 
       - name: Build package
         run: uv build
+
+  macos-test:
+    # Queue once for macOS and exercise the same stable-ABI wheel on every Python.
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: astral-sh/setup-uv@v7
+
+      - name: Install Python versions
+        run: uv python install 3.10 3.11 3.12 3.13 3.14
+
+      - name: Run cargo tests
+        run: cargo test --workspace --all-features --locked
+
+      - name: Build source archive and wheel
+        run: uv build --python 3.12
+
+      - name: Test installed wheel on Python 3.10 through 3.14
+        shell: bash
+        run: |
+          status=0
+          for version in 3.10 3.11 3.12 3.13 3.14; do
+            echo "::group::Python $version"
+            uv run --isolated --no-project --python "$version" --with dist/*.whl \
+              --with 'pytest>=8.4' python -m pytest tests || status=1
+            echo "::endgroup::"
+          done
+          exit "$status"
 
   lint:
     runs-on: ubuntu-latest
@@ -87,4 +118,4 @@ jobs:
         run: cargo fmt --all -- --check
 
       - name: cargo clippy
-        run: cargo clippy --workspace --all-targets -- -D warnings
+        run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings

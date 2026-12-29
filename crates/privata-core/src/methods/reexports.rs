@@ -1,6 +1,7 @@
 //! Re-export discovery for public classes, in packages and facade modules.
 
-use std::collections::{HashMap, HashSet};
+use crate::bindings::Modules;
+use std::collections::HashSet;
 
 use ruff_python_ast::{Expr, Stmt, StmtImportFrom};
 
@@ -14,7 +15,7 @@ use crate::models::Module;
 /// re-exports only what its `__all__` names, which is the explicit form of
 /// the same intent: a facade such as `pkg/api.py` that imports `Service` and
 /// lists it in `__all__` publishes that class just as an `__init__.py` would.
-pub fn collect_reexports(modules: &HashMap<String, Module>) -> HashSet<(String, String)> {
+pub fn collect_reexports(modules: &Modules) -> HashSet<(String, String)> {
     let mut reexports = HashSet::new();
 
     for module in modules.values() {
@@ -36,25 +37,31 @@ pub fn collect_reexports(modules: &HashMap<String, Module>) -> HashSet<(String, 
                 continue;
             };
 
+            let Some(source_tree) = &source_module.tree else {
+                continue;
+            };
+            let defined: HashSet<_> = source_tree
+                .body
+                .iter()
+                .filter(|s| !matches!(s, Stmt::Import(_) | Stmt::ImportFrom(_)))
+                .flat_map(crate::exports::bound_names)
+                .filter(|n| !n.starts_with('_'))
+                .collect();
             if node.names.iter().any(|alias| alias.name.id.as_str() == "*") {
-                for symbol in &source_module.symbols {
-                    if is_exposed(&symbol.name, module, is_package_init) {
-                        reexports.insert((source.clone(), symbol.name.clone()));
+                let listed = crate::declaration::declaration(source_tree, true).names;
+                for name in &defined {
+                    if listed.as_ref().is_none_or(|names| names.contains(name))
+                        && is_exposed(name, module, is_package_init)
+                    {
+                        reexports.insert((source.clone(), name.clone()));
                     }
                 }
             }
-
-            let defined: HashSet<&str> = source_module
-                .symbols
-                .iter()
-                .map(|s| s.name.as_str())
-                .collect();
             for alias in &node.names {
                 let local = alias
                     .asname
                     .as_ref()
-                    .map(|a| a.id.as_str())
-                    .unwrap_or(alias.name.id.as_str());
+                    .map_or(alias.name.id.as_str(), |a| a.id.as_str());
                 if alias.name.id.as_str() == "*" || !is_exposed(local, module, is_package_init) {
                     continue;
                 }
@@ -159,7 +166,7 @@ fn type_checking_guard(expr: &Expr) -> Option<bool> {
         }
     }
     match dotted_name(expr).as_deref() {
-        Some("TYPE_CHECKING") | Some("typing.TYPE_CHECKING") => Some(true),
+        Some("TYPE_CHECKING" | "typing.TYPE_CHECKING") => Some(true),
         _ => None,
     }
 }
