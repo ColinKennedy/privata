@@ -5,7 +5,7 @@ build-backend = "maturin"
 [project]
 name = "test-privata"
 dynamic = ["version"]
-description = "A Python module privacy checker for keeping public interfaces intentional."
+description = "Final release of test-privata. Switch to privatable for future updates."
 readme = "README.md"
 requires-python = ">=3.10"
 license = "MIT"
@@ -20,7 +20,7 @@ keywords = [
   "static-analysis",
 ]
 classifiers = [
-  "Development Status :: 3 - Alpha",
+  "Development Status :: 7 - Inactive",
   "Environment :: Console",
   "Intended Audience :: Developers",
   "License :: OSI Approved :: MIT License",
@@ -40,9 +40,9 @@ classifiers = [
 dependencies = []
 
 [project.urls]
-Documentation = "http://privata.nijho.lt/"
-Issues = "https://github.com/basnijholt/privata/issues"
-Repository = "https://github.com/basnijholt/privata"
+Replacement = "https://pypi.org/project/privatable/"
+Issues = "https://github.com/ColinKennedy/privata/issues"
+Repository = "https://github.com/ColinKennedy/privata"
 
 [project.optional-dependencies]
 dev = [
