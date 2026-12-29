@@ -1,12 +1,36 @@
-# Privata
+# test-privata has moved to privatable
 
-[![License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-[![CI](https://github.com/basnijholt/privata/actions/workflows/ci.yml/badge.svg)](https://github.com/basnijholt/privata/actions/workflows/ci.yml)
-[![PyPI](https://img.shields.io/pypi/v/privata.svg)](https://pypi.org/project/privata/)
-[![Python Versions](https://img.shields.io/pypi/pyversions/privata.svg)](https://pypi.org/project/privata/)
-[![Docs](https://img.shields.io/badge/docs-privata.nijho.lt-blue)](http://privata.nijho.lt/)
+**0.13.1 is the final release of `test-privata`.** This package will receive
+no further updates, including bug fixes. Development of this Rust fork of
+[Privata](https://github.com/basnijholt/privata) continues under the name
+[privatable](https://pypi.org/project/privatable/).
 
-<img src="docs/assets/logo.svg" alt="Privata logo" align="right" width="120" />
+## How to switch
+
+Replace `test-privata` with `privatable` in your dependencies and regenerate
+your lockfile. Keep the `privata` command, `import privata` and `tach.toml`
+settings. Both distributions install the same command and Python package,
+so remove the old distribution before installing the new one.
+
+If you installed the CLI with uv, run
+
+```bash
+uv tool uninstall test-privata
+uv tool install privatable
+privata --help
+```
+
+For an installation managed by pip, run
+
+```bash
+python -m pip uninstall test-privata
+python -m pip install privatable
+```
+
+## About this release
+
+The checker in 0.13.1 behaves the same as 0.13.0. The following examples
+describe this final version.
 
 Find Python code that looks public but is only used privately.
 
@@ -44,19 +68,6 @@ Found 1 public symbol that could be made private:
   src/example/service.py:1: function `helper`
 ```
 
-## Install
-
-```bash
-uv tool install privata
-```
-
-For local development:
-
-```bash
-uv sync --extra dev --group docs
-uv run pre-commit install
-```
-
 ## Usage
 
 Run Privata from a project root:
@@ -76,32 +87,6 @@ privata_search_paths = ["python"]
 ```
 
 This searches all of `python/` so usage elsewhere in the tree is recognized, but only reports findings inside `python/some/subfolder`.
-
-Use Privata as a pre-commit hook in another repository:
-
-```yaml
-repos:
-  - repo: https://github.com/basnijholt/privata
-    rev: v0.8.0
-    hooks:
-      - id: privata
-```
-
-Run `pre-commit autoupdate` to move `rev` to the newest release.
-
-For a less strict setup that only runs when requested:
-
-```yaml
-repos:
-  - repo: https://github.com/basnijholt/privata
-    rev: v0.8.0
-    hooks:
-      - id: privata-manual
-```
-
-```bash
-pre-commit run --hook-stage manual privata-manual --all-files
-```
 
 Full output can include multiple issue types (`--methods` adds the method section):
 
